@@ -123,6 +123,14 @@ final class LiveModel {
     private var snapshotGate = DTCSnapshotGate()
     private var sweep = SweepPass(planned: [])
     private var lastDTCStep = Date.distantPast
+    /// Asks for the data the profile and signal list do not already cover, so a
+    /// session records what the car offered rather than only what was consumed.
+    /// Its replies are deliberately kept out of the live sample stream.
+    private var coverage = CoverageCursor(
+        plan: CoveragePlan(advertisedPIDs: [], polledPIDs: [], profileLIDs: []))
+    /// Bounds the audit traffic to one request every two seconds. It shares the
+    /// serialised adapter with live sampling, so it must stay a background cost.
+    private var lastCoverageAt = Date.distantPast
 
     /// Roughly 10 s between DTC scans at the current poll cadence.
     private let dtcScanInterval: TimeInterval = 10
@@ -1293,6 +1301,7 @@ final class LiveModel {
             )
             syncRecordingState()
             OBDLog.recording.notice("session started profile \(self.profileID, privacy: .public)")
+            emitCoverageSummary(phase: "start")
             lastSessionURL = session.directory
             if let existing = exportURL { SessionArchive.discard(existing) }
             exportURL = nil
@@ -1318,6 +1327,7 @@ final class LiveModel {
             ])
         }
         emitCachedSnapshot(phase: "end")
+        emitCoverageSummary(phase: "end")
         // Record what discovery actually achieved during the session. Writing
         // only the connect-time result would report "failed" for a cold start
         // that resolved itself once the ECU woke.
@@ -1659,6 +1669,7 @@ final class LiveModel {
         guard discovery == .succeeded else {
             // We could not ask, so show what we have rather than nothing.
             signals = chosen
+            rebuildCoveragePlan()
             return
         }
 
@@ -1671,6 +1682,37 @@ final class LiveModel {
         signals = chosen.filter { signal in
             guard let pid = signal.pidValue else { return false }
             return discoveryResult.shouldPoll(pid)
+        }
+        rebuildCoveragePlan()
+    }
+
+    /// Coverage is defined relative to what is already being read, so it is
+    /// rebuilt wherever the signal list or profile changes. Until discovery has
+    /// answered there is no advertised set to subtract, and until a profile
+    /// decodes manufacturer blocks there is no "outside the profile" to ask
+    /// about; both cases produce an empty plan rather than a speculative sweep.
+    private func rebuildCoveragePlan() {
+        let advertised = discovery == .succeeded ? supportedPIDs : []
+        // Monitor status (`0101`) is already read by the DTC scan every ten
+        // seconds, and its readiness bytes are written to `dtc_snapshot`.
+        // Coverage must not spend a second request on it.
+        let polled = Set(signals.compactMap(\.pidValue)).union([0x01])
+        let profileLIDs = Set(profile?.localIdentifiers ?? [])
+        let plan = CoveragePlan(
+            advertisedPIDs: advertised,
+            polledPIDs: polled,
+            profileLIDs: profileLIDs)
+        // A rebuild with the same plan must not discard the answers already
+        // collected; only a genuine change (profile applied, discovery improved)
+        // starts a new pass.
+        guard plan != coverage.plan else { return }
+        coverage = CoverageCursor(plan: plan)
+        lastCoverageAt = .distantPast
+        // The plan changes when a profile resolves or discovery is retried, and
+        // those are exactly the moments the promised coverage changes. Record it
+        // rather than leaving the connect-time plan as the only statement.
+        if isRecording, !coverage.plan.isEmpty {
+            emitCoverageSummary(phase: "plan")
         }
     }
 
@@ -1917,6 +1959,9 @@ final class LiveModel {
         guard isCurrent(generation) else { return }
         await stepProfileScan(using: elm, generation: generation)
 
+        guard isCurrent(generation) else { return }
+        await stepCoverage(using: elm, generation: generation)
+
         // One-time enrichment, once the bus is actually answering. Doing
         // this before polling was what delayed the first live reading.
         if !didInitialReads, isRecording, let firstSampleAt {
@@ -2049,7 +2094,10 @@ final class LiveModel {
         switch active.next() {
         case .finished:
             scanner = nil
-            completeScan(active.diagnostics, outcomes: active.outcomeDetails)
+            completeScan(
+                active.diagnostics,
+                outcomes: active.outcomeDetails,
+                readiness: active.readinessDetails)
         case .request(let request):
             // Only query once the adapter has acknowledged the header. Sending
             // anyway could get an answer from the wrong module and attribute it
@@ -2071,11 +2119,15 @@ final class LiveModel {
         }
     }
 
-    func completeScan(_ diagnostics: VehicleDiagnostics, outcomes: [String: String]) {
+    func completeScan(
+        _ diagnostics: VehicleDiagnostics,
+        outcomes: [String: String],
+        readiness: [String: String] = [:]
+    ) {
         self.diagnostics = diagnostics
         self.diagnosticsAt = Date()
 
-        let signature = DTCSnapshot.signature(diagnostics, outcomes: outcomes)
+        let signature = DTCSnapshot.signature(diagnostics, outcomes: outcomes, readiness: readiness)
         guard snapshotGate.shouldEmit(signature) else { return }
 
         var details: [String: String] = [
@@ -2090,6 +2142,13 @@ final class LiveModel {
             details["\(module.module).pending"] = module.pending?.joined(separator: ",") ?? ""
             details["\(module.module).permanent"] = module.permanent?.joined(separator: ",") ?? ""
             details["\(module.module).complete"] = module.isComplete ? "true" : "false"
+        }
+        // The three readiness bytes are the standard-OBD answer to "which
+        // monitors does this ECU support, and which have completed" — the
+        // question the DPF work depends on. They were read on every scan and
+        // discarded until now.
+        for (module, raw) in readiness {
+            details["readiness.\(module)"] = raw
         }
         for (key, value) in outcomes {
             details["outcome.\(key)"] = value
@@ -2204,6 +2263,96 @@ final class LiveModel {
         if !decodedValues.isEmpty { noteSample(at: sampleTime) }
         updateAmbientFromProfile(decodedValues)
         refreshDPFSummary()
+    }
+
+    // MARK: - Coverage
+
+    /// One audit read for data the profile does not already consume.
+    ///
+    /// This is logging, not sampling: the reply is recorded raw under
+    /// `coverage_sample` and is never decoded, shown, or fed to the gap
+    /// monitor. A `0x21` identifier that is not in the profile has no offsets,
+    /// and an advertised PID outside the signal list has no display rules; the
+    /// raw frame is the honest record of what the car sent.
+    ///
+    /// One request every two seconds, one item at a time, so the serialised
+    /// adapter spends the overwhelming majority of its time on real sampling.
+    private func stepCoverage(using elm: ELMClient, generation: ConnectionEpoch.Token) async {
+        guard isRecording else { return }
+        guard Date().timeIntervalSince(lastCoverageAt) >= 2 else { return }
+        guard let item = coverage.next() else { return }
+        lastCoverageAt = Date()
+
+        switch item.kind {
+        case .standard:
+            await selectEngineHeader(using: elm)
+        case .manufacturer:
+            await selectManufacturerHeader(using: elm)
+        }
+        guard isCurrent(generation) else { return }
+
+        // Two seconds is generous for a discovery read and still short enough
+        // that an unanswered identifier cannot stall live sampling for long.
+        // The 23 Oct sweep found no silent identifiers on this car: an unknown
+        // LID answers with `NO DATA` in ~270 ms or NRC `0x12` immediately.
+        let reply = try? await elm.send(item.command, timeout: 2)
+        guard isCurrent(generation) else { return }
+
+        let hex = reply?.payloadHex
+        if let hex, !hex.isEmpty, !hex.hasPrefix("7F") {
+            coverage.record(item, outcome: .answered)
+            session.event(.coverageSample, [
+                "source": item.kind.rawValue,
+                "id": String(format: "%02X", item.id),
+                "raw": hex
+            ])
+        } else if let hex, hex.hasPrefix("7F") {
+            // A negative response is the ECU's service table, not a transient
+            // failure: it is never asked again this session.
+            coverage.record(item, outcome: .rejected)
+        } else {
+            coverage.record(item, outcome: .noReply)
+        }
+    }
+
+    /// States the coverage plan at the start and what it found at the end, so a
+    /// reader does not have to reconstruct either from the raw events.
+    private func emitCoverageSummary(phase: String) {
+        guard isRecording else { return }
+        func hexList(_ ids: [UInt8]) -> String {
+            ids.map { String(format: "%02X", $0) }.joined(separator: ",")
+        }
+        func idList(_ items: Set<CoveragePlan.Item>) -> String {
+            hexList(items.map(\.id).sorted())
+        }
+        let standardAnswered = coverage.answered.filter { $0.kind == .standard }
+        let manufacturerAnswered = coverage.answered.filter { $0.kind == .manufacturer }
+        var details: [String: String] = [
+            "phase": phase,
+            "standardAdvertised": hexList(supportedPIDs.sorted()),
+            "standardPolled": hexList(signals.compactMap(\.pidValue).sorted()),
+            "standardCoverage": hexList(coverage.plan.standardItems.map(\.id)),
+            "manufacturerCoverage": String(coverage.plan.manufacturerItems.count),
+            "standardAnswered": String(standardAnswered.count),
+            "standardRejected": String(coverage.rejected.filter { $0.kind == .standard }.count),
+            "manufacturerAnswered": String(manufacturerAnswered.count),
+            "manufacturerRejected": String(coverage.rejected.filter { $0.kind == .manufacturer }.count),
+            "noReply": String(coverage.noReply.count),
+            "firstPassComplete": coverage.firstPassComplete ? "true" : "false"
+        ]
+        // The VIN is read to identify the car and was otherwise thrown away;
+        // it belongs in the record that says what the car reported about itself.
+        if let vin = identity.vin, !vin.isEmpty { details["vin"] = vin }
+        if let calibration = identity.calibrationID, !calibration.isEmpty {
+            details["calibrationID"] = calibration
+        }
+        if !standardAnswered.isEmpty {
+            details["standardAnsweredIDs"] = idList(standardAnswered)
+        }
+        if !manufacturerAnswered.isEmpty {
+            details["manufacturerAnsweredIDs"] = idList(manufacturerAnswered)
+        }
+        session.event(.coverage, details)
     }
 
     /// Everything a future comparison needs, captured once at each end of a

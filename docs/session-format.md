@@ -116,7 +116,8 @@ Types: `session_started`, `session_stopped`, `adapter_connected`,
 `adapter_disconnected`, `adapter_reconnected`, `recording_interrupted`,
 `battery_test`, `data_gap`, `data_resumed`, `data_gap_ended`,
 `regen_started`, `regen_ended`,
-`sweep_completed`, `trip_snapshot`, `dtc_snapshot`, `profile_changed`,
+`sweep_completed`, `coverage_sample`, `coverage`,
+`trip_snapshot`, `dtc_snapshot`, `profile_changed`,
 `protocol_corrected`, `profile_disagreement`, `startup_timing`, `app_lifecycle`,
 `error`.
 
@@ -183,6 +184,41 @@ unattempted rather than counting a request that was never sent. `attempted`,
 `answered` and `missing` therefore describe exactly one pass over the profile's
 identifiers; neither a timeout nor a dropped connection is carried into the next
 cycle.
+
+`coverage` and `coverage_sample` record the data the app does **not** already
+consume. A profile's signal list and blocks are a selection, not a census: this
+car advertises 28 standard PIDs and answers 104 manufacturer identifiers, while
+the profile polls ten and decodes 75. The coverage pass asks the difference — one
+item every two seconds, on the same serialised adapter — and writes an answer as
+`coverage_sample` with `source` (`standard` or `manufacturer`), `id` and the raw
+`raw` payload. It is logging, not sampling: the reply is never decoded, shown, or
+fed to the data-gap monitor, because an identifier outside the profile has no
+offsets and an unlisted PID has no display rules.
+
+The first pass is discovery and includes identifiers that may only answer with
+the engine running. A negative response (`7F…`) means the ECU's service table does
+not have it and it is not asked again in that session; a silent identifier is
+counted but not retried. After the first pass only identifiers that answered are
+re-read, so coverage remains a low-rate record of what the car will tell us.
+
+`coverage` states the plan. `phase: "start"` is written when recording begins;
+`phase: "plan"` is written again whenever the plan changes, which is exactly when
+a profile resolves or discovery is retried, so a start-time generic plan is not
+left standing as the session's only claim. Those events carry
+`standardAdvertised`, `standardPolled`, `standardCoverage` (the PIDs it will ask),
+`manufacturerCoverage` (how many identifiers outside the profile), and the
+`vin`/`calibrationID` read for identification — otherwise discarded.
+`phase: "end"` carries the counts that answered, were rejected, or stayed silent,
+and the `answered` list, so coverage can be checked without replaying every raw
+event. Bitmap PIDs (`20`, `40`, …) are answers about the car rather than data and
+are never in the plan. Monitor status (`0101`) is already read by the DTC scan,
+so standard coverage does not ask for it twice.
+
+`dtc_snapshot` carries `readiness.<module>`: the full `4101` payload, whose last
+three bytes are the readiness monitors. The structured result keeps only MIL and
+the ECU's DTC count; readiness is the standard-OBD evidence of which monitors the
+ECU supports and has completed, including the PM filter, and it was previously
+read and thrown away.
 
 `profile_disagreement` means the profile matched by calibration or VIN, but a
 required discriminator (engine speed) did not agree with the ECU's own reading. The

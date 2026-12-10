@@ -64,6 +64,12 @@ public struct DTCScanner {
 
     private var mil: [String: Bool] = [:]
     private var count: [String: Int] = [:]
+    /// The full `4101` payload per module. Readiness lives in the three bytes
+    /// after MIL/count and is discarded by the structured result, yet it is the
+    /// only standard-OBD evidence of which monitors the ECU supports and has
+    /// completed — including the PM filter this project exists to watch. Keep
+    /// the raw reply so a later decode does not need another drive.
+    private var readiness: [String: String] = [:]
     private var stored: [String: [String]?] = [:]
     private var pendingCodes: [String: [String]?] = [:]
     private var permanent: [String: [String]?] = [:]
@@ -169,6 +175,7 @@ public struct DTCScanner {
         }
         mil[module] = (bytes[0] & 0x80) != 0
         count[module] = Int(bytes[0] & 0x7F)
+        readiness[module] = hex
         outcomes["\(module).monitor"] = .ok
     }
 
@@ -225,6 +232,10 @@ public struct DTCScanner {
         outcomes.mapValues(\.rawValue)
     }
 
+    /// Full `4101` payload per module, for the session log. Empty until a
+    /// module's monitor-status query has answered with four data bytes.
+    public var readinessDetails: [String: String] { readiness }
+
     private static func bytes(_ hex: String) -> [UInt8]? {
         let cleaned = hex.filter { !$0.isWhitespace }
         guard cleaned.count.isMultiple(of: 2) else { return nil }
@@ -245,7 +256,8 @@ public struct DTCScanner {
 /// ECU's own count, every code list, completeness, and per-query outcomes.
 public enum DTCSnapshot {
     public static func signature(_ diagnostics: VehicleDiagnostics,
-                                 outcomes: [String: String]) -> String {
+                                 outcomes: [String: String],
+                                 readiness: [String: String] = [:]) -> String {
         var parts: [String] = []
         for module in diagnostics.modules {
             let mil = module.milOn.map { $0 ? "1" : "0" } ?? "-"
@@ -257,6 +269,12 @@ public enum DTCSnapshot {
         }
         for key in outcomes.keys.sorted() {
             parts.append("o:\(key)=\(outcomes[key] ?? "")")
+        }
+        // Readiness flips as monitors complete, most of them within one drive.
+        // Without it in the signature those transitions would be swallowed by
+        // the snapshot gate.
+        for key in readiness.keys.sorted() {
+            parts.append("r:\(key)=\(readiness[key] ?? "")")
         }
         return parts.joined(separator: ";")
     }

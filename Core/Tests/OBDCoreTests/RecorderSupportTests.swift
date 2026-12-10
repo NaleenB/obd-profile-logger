@@ -49,6 +49,17 @@ final class DTCSnapshotTests: XCTestCase {
             DTCSnapshot.signature(b, outcomes: [:])
         )
     }
+
+    /// Readiness is read every scan and flips as monitors complete. A gate that
+    /// ignored it would swallow those transitions and record the first state of
+    /// the drive as the whole truth.
+    func testReadinessChangeProducesNewSignature() {
+        let d = diagnostics(mil: false, stored: [], complete: true)
+        XCTAssertNotEqual(
+            DTCSnapshot.signature(d, outcomes: [:], readiness: ["ECM": "4101004C8000"]),
+            DTCSnapshot.signature(d, outcomes: [:], readiness: ["ECM": "4101004C0000"])
+        )
+    }
 }
 
 final class SessionDeletionTests: XCTestCase {

@@ -174,6 +174,13 @@ public enum SessionEventType: String, Codable {
     case adapterReconnected = "adapter_reconnected"
     case recordingInterrupted = "recording_interrupted"
     case sweepCompleted = "sweep_completed"
+    /// Raw replies for data the profile does not already decode: an advertised
+    /// standard PID the app does not poll, or a manufacturer LID outside the
+    /// profile. Written so a session can show what the car offered, not only
+    /// what the app consumed.
+    case coverageSample = "coverage_sample"
+    /// The coverage plan, and how much of it answered.
+    case coverage = "coverage"
     case profileChanged = "profile_changed"
     case protocolCorrected = "protocol_corrected"
     case startupTiming = "startup_timing"

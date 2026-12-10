@@ -162,5 +162,25 @@ final class DTCScannerTests: XCTestCase {
         XCTAssertEqual(scanner.diagnostics.modules[0].milOn, true)
         XCTAssertEqual(scanner.diagnostics.modules[0].reportedDTCs, 3)
     }
+
+    /// The readiness bytes after MIL/count are the only standard-OBD answer to
+    /// "which monitors does this ECU support", so they must survive the scan
+    /// instead of being dropped with the rest of the payload.
+    func testMonitorReplyKeepsReadinessBytes() {
+        let scanner = scan(targets: [.init(module: "ECM", header: "7E0")],
+                           replies: ["4101004C8000", "4300", "4700", "4A00"])
+        XCTAssertEqual(scanner.readinessDetails["ECM"], "4101004C8000")
+        XCTAssertNil(scanner.readinessDetails["TCM"])
+    }
+
+    func testShortOrRejectedMonitorReplyDoesNotRecordReadiness() {
+        let short = scan(targets: [.init(module: "ECM", header: "7E0")],
+                         replies: ["410100", "4300", "4700", "4A00"])
+        XCTAssertNil(short.readinessDetails["ECM"])
+
+        let rejected = scan(targets: [.init(module: "ECM", header: "7E0")],
+                            replies: ["7F0111", "4300", "4700", "4A00"])
+        XCTAssertNil(rejected.readinessDetails["ECM"])
+    }
 }
 

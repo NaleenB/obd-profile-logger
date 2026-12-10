@@ -137,6 +137,18 @@ Support; the Mac and the phone have separate stores with no sync.
 raw frame. `schemaVersion` is 4. See `docs/session-format.md` before changing a
 field — bump the version when a field's meaning changes, not when one is added.
 
+**A profile is a selection, not a census.** The app polls the profile's standard
+signals and sweeps its manufacturer blocks; that is not everything the car will
+send. This ECU advertises 28 PIDs and answers 104 service-`0x21` identifiers,
+while the profile polls ten and decodes 75. A coverage pass therefore asks the
+difference — one item every two seconds, on the serialised adapter — and writes
+each answer raw as `coverage_sample`, with a `coverage` event stating the plan and
+what answered. Coverage replies are audit data: never decoded, never shown, and
+never fed to the data-gap monitor. `0101` readiness bytes are recorded in
+`dtc_snapshot` as `readiness.<module>`; they were previously read every scan and
+discarded, and they are the standard-OBD evidence of which monitors the ECU
+supports and has completed.
+
 ## Build, test, deploy
 
 ```bash
