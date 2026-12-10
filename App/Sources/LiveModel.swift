@@ -1128,7 +1128,13 @@ final class LiveModel {
                     // the process is suspended. Do not let it revive a session
                     // on the next drive: the deadline is wall clock, not ticks.
                     guard Date() < deadline else {
+                        // Returning silently here left the phase on
+                        // "Reconnecting…" with no task and the session open, so
+                        // a stop longer than the window could swallow the rest
+                        // of a drive. Close it exactly as the timed-out path
+                        // does; the driver then starts the next session.
                         self.transport.disconnect()
+                        self.finishReconnectAsTimedOut()
                         return
                     }
                     let candidate = link.candidate
@@ -1183,11 +1189,20 @@ final class LiveModel {
             }
 
             guard self.isCurrent(generation) else { return }
-            self.reportGapTransition(gapMonitor.finish(now: Date(), reason: .linkDown))
-            self.stopRecording(reason: "reconnect_timeout")
-            self.phase = .failed("Adapter disconnected")
-            self.status = "Adapter disconnected"
+            self.finishReconnectAsTimedOut()
         }
+    }
+
+    /// Ends a reconnect whose ten minutes are over.
+    ///
+    /// One place, because two exits need the same record: the retry loop running
+    /// out, and a pending connect that completed only after the process was
+    /// resumed past the deadline.
+    private func finishReconnectAsTimedOut() {
+        reportGapTransition(gapMonitor.finish(now: Date(), reason: .linkDown))
+        stopRecording(reason: "reconnect_timeout")
+        phase = .failed("Adapter disconnected")
+        status = "Adapter disconnected"
     }
 
     private func finishReconnectTask(_ generation: ConnectionEpoch.Token) {
