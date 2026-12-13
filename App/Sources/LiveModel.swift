@@ -94,6 +94,9 @@ final class LiveModel {
     private var engineStoppedSince: Date?
     private var regenDetector = RegenDetector()
     private var regenSootAtStart: Double?
+    /// The ECU's own boost demand against the manifold pressure reached; a
+    /// sustained deficit is the split charge-air hose signature.
+    private var boostLeak = BoostLeakDetector()
     private var stallWatchdog: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     #if os(iOS)
@@ -270,6 +273,7 @@ final class LiveModel {
         didInitialReads = false
         gapMonitor = DataGapMonitor(threshold: 10)
         battery.reset()
+        boostLeak.reset()
         crankWatchUntil = nil
         dueSoonNotified = false
         protocolDescription = ""
@@ -2272,7 +2276,41 @@ final class LiveModel {
             }
             updateAmbientFromProfile(decodedValues)
             refreshDPFSummary()
+            trackBoostLeak(decodedValues)
         }
+    }
+
+    /// The charge-air leak check, run on the priority block that carries the
+    /// ECU's boost target. A split intercooler hose loses 20-60 kPa against a
+    /// target the car normally tracks within a few kPa, with black smoke and no
+    /// dashboard light; this is the earliest data evidence of it.
+    private func trackBoostLeak(_ decoded: [DecodedParameter]) {
+        guard let profile,
+              let target = profile.roles?.boostTarget?.value(in: decoded)
+        else { return }
+
+        let alert = boostLeak.ingest(
+            actualKPa: readings.values["0B"],
+            targetKPa: target,
+            rpm: readings.values["0C"],
+            load: readings.values["04"],
+            speed: readings.values["0D"],
+            coolant: readings.values["05"],
+            at: Date())
+        guard let alert else { return }
+
+        session.event(.boostLeakSuspected, alert.details)
+        notice = String(
+            format: "Boost is %.0f kPa below target under load — possible charge-air leak.",
+            alert.errorKPa)
+        RegenNotifier.shared.healthAlert(
+            title: "Possible charge-air leak",
+            body: String(
+                format: "Boost has been %.0f kPa below the ECU's target for %.0f s under load (target %.0f, actual %.0f kPa). Check the intercooler and charge-air hoses; black smoke can follow.",
+                alert.errorKPa,
+                alert.seconds,
+                alert.targetKPa,
+                alert.actualKPa))
     }
 
     /// One local identifier per loop, so 76 blocks refresh in the background

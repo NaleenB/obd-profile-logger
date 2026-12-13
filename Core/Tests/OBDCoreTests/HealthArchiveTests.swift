@@ -46,6 +46,7 @@ final class HealthArchiveTests: XCTestCase {
         XCTAssertEqual(trip.values[HealthIndicators.rail.id] ?? 0, 2.1, accuracy: 2.0)
         XCTAssertEqual(trip.values[HealthIndicators.egr.id] ?? 0, 0.6, accuracy: 1.5)
         XCTAssertEqual(trip.values[HealthIndicators.dpfReference.id] ?? 0, 6.0, accuracy: 3.0)
+        XCTAssertEqual(trip.values[HealthIndicators.boost.id] ?? 0, 4.0, accuracy: 12.0)
         XCTAssertEqual(trip.values[HealthIndicators.postRegenSoot.id] ?? 0, 1.5, accuracy: 0.1)
         XCTAssertEqual(trip.values[HealthIndicators.regenInterval.id] ?? 0, 750, accuracy: 15)
         XCTAssertNotNil(trip.values[HealthIndicators.injector(item: 78).id])

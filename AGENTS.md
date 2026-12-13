@@ -174,6 +174,15 @@ the profile, and the Health screen shows the baseline, the session count and the
 observation date. The same notification channel posts an alert when an indicator
 reaches `alert`; the first five comparable sessions only learn.
 
+**A boost leak is a data signature, not a code.** The intercooler hose that split
+in 2025 produced black smoke for 500 km with no dashboard light. `BoostLeakDetector`
+compares the ECU's own boost target (profile role `boostTarget`, block `4F` in
+`priorityLIDs`) with manifold pressure (`0B`) every cycle: a median deficit of at
+least 22 kPa for ten seconds under load writes `boost_leak_suspected` and posts a
+notification. This car normally tracks within a few kPa (median 4, p95 12, max 16
+on the 11 Dec drive), so the threshold clears transients. The same deficit is a
+`boost.error_kpa` baseline indicator, for a slow or marginal leak.
+
 ## Build, test, deploy
 
 ```bash
@@ -221,6 +230,11 @@ Each of these has already caused a wrong conclusion.
 - **The median sample interval lies.** Two manufacturer polls per cycle produce a
   bimodal gap distribution; the median reads 182 ms while the average is 814 ms.
   Report throughput as samples divided by elapsed, never as the median interval.
+- **A boost leak has no dashboard light.** The 2025 split intercooler hose ran
+  500 km with black smoke and no warning. P0299 may never set; the evidence is
+  the ECU's boost target against the manifold pressure actually reached. The
+  live detector and the `boost.error_kpa` baseline are what catch it. Do not
+  wait for a code.
 - **A free-rev Δp test tells you nothing.** Exhaust flow in neutral is roughly a
   third of loaded flow, and Δp scales with flow. A healthy filter reads near zero
   there. Only loaded driving characterises the sensor.
@@ -395,8 +409,8 @@ the shipped health baseline computes the same 2000 rpm / 60 g/s Δp inside
 `SessionHealthExtractor`, and the general `HealthEvaluator` bands remain unwired.
 The health layer itself is wired: `SessionHealthExtractor` + `HealthBaseline`, a
 Health screen and alerts, bootstrapped from the 18 archived sessions. Its
-indicators are rail and EGR tracking, DPF reference Δp, post-regeneration soot,
-distance between regenerations and every injector learning cell.
+indicators are rail, EGR and boost tracking, DPF reference Δp, post-regeneration
+soot, distance between regenerations and every injector learning cell.
 
 Not yet observed: the 10-minute reconnect window (procedure:
 [`docs/reconnect-checklist.md`](docs/reconnect-checklist.md)),
@@ -404,9 +418,9 @@ quiet mode past its entry
 (silence is announced and the loop degrades as designed, but the car has not yet
 been watched waking back out of it), and the reconnect fallback on a stale
 peripheral — that path was duplicated from the manual connect, not induced on the
-phone. The DPF local notifications, the 4 Hz crank watch, the Health screen and
-the health alerts are new and untested on hardware; the first health alert needs
-three consecutive shifted sessions. Connection generations are unit-tested, but superseded BLE callbacks
+phone. The DPF local notifications, the 4 Hz crank watch, the live boost-leak
+detector, the Health screen and the health alerts are new and untested on
+hardware; the first health alert needs three consecutive shifted sessions. Connection generations are unit-tested, but superseded BLE callbacks
 have not been forced on hardware. Sessions `20261107-100221-5A20` and
 `20261108-110830-73E9` end at `adapter_disconnected` with no `session_stopped`
 and no `finishedAt`: an unfinished session can mean the app was suspended

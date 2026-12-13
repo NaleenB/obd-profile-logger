@@ -23,10 +23,15 @@ final class HealthExtractorTests: XCTestCase {
         {"elapsedMs":1000,"wallTime":"2026-12-11T00:56:37Z","pid":"05","name":"Coolant","value":90,"unit":"degC"}
         {"elapsedMs":1000,"wallTime":"2026-12-11T00:56:37Z","pid":"0C","name":"RPM","value":2000,"unit":"rpm"}
         {"elapsedMs":1000,"wallTime":"2026-12-11T00:56:37Z","pid":"10","name":"MAF","value":60,"unit":"g/s"}
+        {"elapsedMs":1000,"wallTime":"2026-12-11T00:56:37Z","pid":"0B","name":"MAP","value":160,"unit":"kPa"}
+        {"elapsedMs":1000,"wallTime":"2026-12-11T00:56:37Z","pid":"04","name":"Load","value":50,"unit":"%"}
+        {"elapsedMs":1000,"wallTime":"2026-12-11T00:56:37Z","pid":"0D","name":"Speed","value":80,"unit":"km/h"}
         {"elapsedMs":1000,"service":"21","lid":"4C","itemNumber":63,"name":"Rail","value":100.0}
         {"elapsedMs":1001,"service":"21","lid":"4C","itemNumber":64,"name":"Rail target","value":102.0}
         {"elapsedMs":1000,"service":"21","lid":"47","itemNumber":16,"name":"EGR","value":30.0}
         {"elapsedMs":1001,"service":"21","lid":"47","itemNumber":17,"name":"EGR target","value":30.5}
+        {"elapsedMs":1000,"service":"21","lid":"4F","itemNumber":217,"name":"Boost target","value":190}
+        {"elapsedMs":1001,"service":"21","lid":"4F","itemNumber":142,"name":"VGT duty","value":50}
         {"elapsedMs":1000,"service":"21","lid":"10","itemNumber":119,"name":"DPF temp","value":300}
         {"elapsedMs":1001,"service":"21","lid":"10","itemNumber":120,"name":"DPF dp","value":6.0}
         {"elapsedMs":500000,"service":"21","lid":"11","itemNumber":154,"name":"Distance","value":750}
@@ -50,6 +55,7 @@ final class HealthExtractorTests: XCTestCase {
         XCTAssertEqual(health.values[HealthIndicators.rail.id] ?? 0, 2.0, accuracy: 0.001)
         XCTAssertEqual(health.values[HealthIndicators.egr.id] ?? 0, 0.5, accuracy: 0.001)
         XCTAssertEqual(health.values[HealthIndicators.dpfReference.id] ?? 0, 6.0, accuracy: 0.001)
+        XCTAssertEqual(health.values[HealthIndicators.boost.id] ?? 0, 30, accuracy: 0.001)
         XCTAssertEqual(health.values[HealthIndicators.injector(item: 78).id] ?? 0, -0.012, accuracy: 0.0001)
         XCTAssertEqual(health.values[HealthIndicators.postRegenSoot.id] ?? 0, 1.5, accuracy: 0.001)
         XCTAssertEqual(health.values[HealthIndicators.regenInterval.id] ?? 0, 750, accuracy: 0.001)
@@ -150,6 +156,7 @@ final class HealthBaselineTests: XCTestCase {
         let ids = Set(indicators.map(\.id))
         XCTAssertTrue(ids.contains(HealthIndicators.rail.id))
         XCTAssertTrue(ids.contains(HealthIndicators.egr.id))
+        XCTAssertTrue(ids.contains(HealthIndicators.boost.id))
         XCTAssertTrue(ids.contains(HealthIndicators.dpfReference.id))
         XCTAssertTrue(ids.contains(HealthIndicators.postRegenSoot.id))
         XCTAssertTrue(ids.contains(HealthIndicators.regenInterval.id))

@@ -107,7 +107,7 @@ features that need one (odometer, DPF summary, priority polling) stay absent.
 ```json
 "roles": {
   "highlights": [119, 148, 155, 156],
-  "priorityLIDs": ["10"],
+  "priorityLIDs": ["10", "4F"],
   "tripSnapshotLIDs": ["03", "10", "11", "12"],
   "odometer": { "lid": "03", "itemNumber": 145 },
   "dpfTemperature": { "lid": "10", "itemNumber": 119 },
@@ -125,6 +125,7 @@ features that need one (odometer, DPF summary, priority polling) stay absent.
   "egrPosition": { "lid": "47", "itemNumber": 16 },
   "egrTarget": { "lid": "47", "itemNumber": 17 },
   "dpfPressure": { "lid": "10", "itemNumber": 120 },
+  "boostTarget": { "lid": "4F", "itemNumber": 217 },
   "injectorLearningItems": [78, 79, 80, 81, 82, 83, 84, 85, 86, 87,
                             88, 89, 90, 91, 92, 93, 94, 95, 96, 97]
 }
@@ -145,9 +146,12 @@ or is interrupted. The values are the ECU's own; the app never triggers anything
 The final group supplies the engine-health indicators. `railPressure` and its
 target are compared from the **same response frame**, and so are the EGR pair, so
 the error describes one instant rather than two samples minutes apart.
-`dpfPressure` is read at a steady 2000 rpm / 60 g/s reference point. Each item in
-`injectorLearningItems` gets its own baseline, because a drift points at one
-injector and pressure. A profile without these roles simply has no health rows.
+`dpfPressure` is read at a steady 2000 rpm / 60 g/s reference point.
+`boostTarget` is the ECU's own boost demand; its block is in `priorityLIDs` so the
+live leak detector can compare demand with manifold pressure every cycle, and the
+same deficit is a session indicator. Each item in `injectorLearningItems` gets its
+own baseline, because a drift points at one injector and pressure. A profile
+without these roles simply has no health rows.
 
 ### `calibrationIDs` and `vinPrefixes`
 

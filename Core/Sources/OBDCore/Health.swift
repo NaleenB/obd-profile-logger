@@ -19,6 +19,7 @@ public struct HealthIndicator: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable {
         case railError
         case egrError
+        case boostError
         case dpfReference
         case postRegenSoot
         case regenInterval
@@ -69,6 +70,14 @@ public enum HealthIndicators {
         minimumChange: 2.0,
         higherIsWorse: true)
 
+    public static let boost = HealthIndicator(
+        id: "boost.error_kpa",
+        name: "Boost pressure tracking",
+        unit: "kPa",
+        kind: .boostError,
+        minimumChange: 5.0,
+        higherIsWorse: true)
+
     public static let dpfReference = HealthIndicator(
         id: "dpf.reference_dp_kpa",
         name: "DPF Δp at reference point",
@@ -110,6 +119,7 @@ public enum HealthIndicators {
         var out: [HealthIndicator] = []
         if roles.railPressure != nil, roles.railPressureTarget != nil { out.append(rail) }
         if roles.egrPosition != nil, roles.egrTarget != nil { out.append(egr) }
+        if roles.boostTarget != nil { out.append(boost) }
         if roles.dpfPressure != nil { out.append(dpfReference) }
         if roles.sootByAccumulation != nil { out.append(postRegenSoot) }
         if roles.distanceSinceRegeneration != nil { out.append(regenInterval) }
@@ -159,6 +169,8 @@ public enum SessionHealthExtractor {
         let egrLid = roles.egrPosition?.lid
         let egrActual = roles.egrPosition?.itemNumber
         let egrTarget = roles.egrTarget?.itemNumber
+        let boostLid = roles.boostTarget?.lid
+        let boostTargetItem = roles.boostTarget?.itemNumber
         let dpfLid = roles.dpfPressure?.lid
         let dpfPressureItem = roles.dpfPressure?.itemNumber
         let dpfTempItem = roles.dpfTemperature?.itemNumber
@@ -167,7 +179,7 @@ public enum SessionHealthExtractor {
         let injectorItems = Set(roles.injectorLearningItems ?? [])
 
         var targetLIDs = Set<String>()
-        for lid in [railLid, egrLid, dpfLid, distanceLid, roles.dpfTemperature?.lid] {
+        for lid in [railLid, egrLid, boostLid, dpfLid, distanceLid, roles.dpfTemperature?.lid] {
             if let lid { targetLIDs.insert(lid) }
         }
 
@@ -192,7 +204,7 @@ public enum SessionHealthExtractor {
             else { return }
 
             if let pid = sample.pid {
-                if ["05", "0C", "0D", "10"].contains(pid) {
+                if ["04", "05", "0B", "0C", "0D", "10"].contains(pid) {
                     standard[pid, default: []].append((sample.elapsedMs, sample.value))
                 }
                 return
@@ -249,6 +261,28 @@ public enum SessionHealthExtractor {
             if let value = median(errors) {
                 values[HealthIndicators.egr.id] = value
                 counts[HealthIndicators.egr.id] = errors.count
+            }
+        }
+
+        // Boost tracking is the charge-air leak detector. The target is the
+        // ECU's own demand, and the normal tracking error on this car is a few
+        // kPa; a split hose shows a sustained deficit under load.
+        if let lid = boostLid, let targetItem = boostTargetItem {
+            let errors = (framesByLID[lid] ?? []).compactMap { frame -> Double? in
+                guard let target = frame.items[targetItem],
+                      let map = nearest(standard["0B"] ?? [], frame.t),
+                      let rpm = nearest(standard["0C"] ?? [], frame.t),
+                      let load = nearest(standard["04"] ?? [], frame.t),
+                      let speed = nearest(standard["0D"] ?? [], frame.t),
+                      let coolant = nearest(standard["05"] ?? [], frame.t),
+                      coolant >= 70, (1_400...3_200).contains(rpm),
+                      load >= 35, speed >= 40, target >= 140
+                else { return nil }
+                return target - map
+            }
+            if let value = median(errors) {
+                values[HealthIndicators.boost.id] = value
+                counts[HealthIndicators.boost.id] = errors.count
             }
         }
 

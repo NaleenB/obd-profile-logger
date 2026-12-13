@@ -77,7 +77,9 @@ struct HealthView: View {
     @ViewBuilder
     private var engineSection: some View {
         let rows = store.evaluations.filter {
-            $0.indicator.kind == .railError || $0.indicator.kind == .egrError
+            $0.indicator.kind == .railError
+                || $0.indicator.kind == .egrError
+                || $0.indicator.kind == .boostError
         }
         if !rows.isEmpty {
             Section("Engine") {

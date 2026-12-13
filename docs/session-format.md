@@ -115,7 +115,7 @@ NTP, user change) cannot make session time go backwards.
 Types: `session_started`, `session_stopped`, `adapter_connected`,
 `adapter_disconnected`, `adapter_reconnected`, `recording_interrupted`,
 `battery_test`, `data_gap`, `data_resumed`, `data_gap_ended`,
-`regen_started`, `regen_ended`,
+`regen_started`, `regen_ended`, `boost_leak_suspected`,
 `sweep_completed`, `coverage_sample`, `coverage`,
 `trip_snapshot`, `dtc_snapshot`, `profile_changed`,
 `protocol_corrected`, `profile_disagreement`, `startup_timing`, `app_lifecycle`,
@@ -219,6 +219,17 @@ three bytes are the readiness monitors. The structured result keeps only MIL and
 the ECU's DTC count; readiness is the standard-OBD evidence of which monitors the
 ECU supports and has completed, including the PM filter, and it was previously
 read and thrown away.
+
+`boost_leak_suspected` is the charge-air leak record. The profile's `boostTarget`
+block is polled every cycle, and its target is compared with manifold pressure
+(`0B`) under load: warm coolant, 1,400–3,200 rpm, load at least 35 %, speed at
+least 40 km/h. A median deficit of at least 22 kPa held for a ten-second window
+writes the event once per ten-minute cooldown, with `errorKPa`, `targetKPa`,
+`actualKPa`, `rpm`, `loadPercent` and `seconds`. The car normally tracks its
+target within a few kPa (median 4, p95 12, max 16 on 11 Dec 2026), so the
+threshold clears tip-in and gear-change transients. This is the data signature of
+a split intercooler or charge-air hose: a sustained shortfall with black smoke,
+often with no dashboard light and no fault code.
 
 `profile_disagreement` means the profile matched by calibration or VIN, but a
 required discriminator (engine speed) did not agree with the ECU's own reading. The
