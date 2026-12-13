@@ -157,6 +157,8 @@ final class HealthBaselineTests: XCTestCase {
         XCTAssertTrue(ids.contains(HealthIndicators.rail.id))
         XCTAssertTrue(ids.contains(HealthIndicators.egr.id))
         XCTAssertTrue(ids.contains(HealthIndicators.boost.id))
+        XCTAssertTrue(ids.contains(HealthIndicators.warmup.id))
+        XCTAssertTrue(ids.contains(HealthIndicators.crank.id))
         XCTAssertTrue(ids.contains(HealthIndicators.dpfReference.id))
         XCTAssertTrue(ids.contains(HealthIndicators.postRegenSoot.id))
         XCTAssertTrue(ids.contains(HealthIndicators.regenInterval.id))

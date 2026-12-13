@@ -126,6 +126,7 @@ features that need one (odometer, DPF summary, priority polling) stay absent.
   "egrTarget": { "lid": "47", "itemNumber": 17 },
   "dpfPressure": { "lid": "10", "itemNumber": 120 },
   "boostTarget": { "lid": "4F", "itemNumber": 217 },
+  "dpfCloggingJudgement": { "lid": "2A", "itemNumber": 545 },
   "injectorLearningItems": [78, 79, 80, 81, 82, 83, 84, 85, 86, 87,
                             88, 89, 90, 91, 92, 93, 94, 95, 96, 97]
 }

@@ -115,7 +115,7 @@ NTP, user change) cannot make session time go backwards.
 Types: `session_started`, `session_stopped`, `adapter_connected`,
 `adapter_disconnected`, `adapter_reconnected`, `recording_interrupted`,
 `battery_test`, `data_gap`, `data_resumed`, `data_gap_ended`,
-`regen_started`, `regen_ended`, `boost_leak_suspected`,
+`regen_started`, `regen_ended`, `boost_leak_suspected`, `health_alert`,
 `sweep_completed`, `coverage_sample`, `coverage`,
 `trip_snapshot`, `dtc_snapshot`, `profile_changed`,
 `protocol_corrected`, `profile_disagreement`, `startup_timing`, `app_lifecycle`,
@@ -230,6 +230,17 @@ target within a few kPa (median 4, p95 12, max 16 on 11 Dec 2026), so the
 threshold clears tip-in and gear-change transients. This is the data signature of
 a split intercooler or charge-air hose: a sustained shortfall with black smoke,
 often with no dashboard light and no fault code.
+
+`health_alert` is the general fault record. Its `kind` says which detector fired:
+`rail_pressure` (rail more than 15 MPa below target for three consecutive swept
+frames under load — fuel filter, pump or injector leak), `egr` (EGR more than 10 %
+from target for three frames — carbon or a sticking valve), `overheat` (coolant at
+least 105 °C for five seconds), `charging` (below 12.0 V for 30 s with the engine
+running, or above 15.5 V for 10 s), `dpf_clogging` (the ECU's clogging judgement
+became non-zero), and `dtc` (a stored or pending code appeared after the session's
+first scan). Each carries `title`, `message` and the detector's own fields, and
+each is accompanied by the same local notification. The detectors require a
+sustained condition and are worded as "possible"; a mechanic confirms.
 
 `profile_disagreement` means the profile matched by calibration or VIN, but a
 required discriminator (engine speed) did not agree with the ECU's own reading. The

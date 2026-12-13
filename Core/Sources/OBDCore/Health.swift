@@ -24,6 +24,8 @@ public struct HealthIndicator: Identifiable, Equatable, Sendable {
         case postRegenSoot
         case regenInterval
         case injectorCell
+        case warmup
+        case crank
     }
 
     public let id: String
@@ -102,6 +104,22 @@ public enum HealthIndicators {
         minimumChange: 50,
         higherIsWorse: false)
 
+    public static let warmup = HealthIndicator(
+        id: "engine.warmup_s",
+        name: "Warm-up to 70 °C",
+        unit: "s",
+        kind: .warmup,
+        minimumChange: 30,
+        higherIsWorse: true)
+
+    public static let crank = HealthIndicator(
+        id: "battery.crank_min_v",
+        name: "Crank minimum",
+        unit: "V",
+        kind: .crank,
+        minimumChange: 0.3,
+        higherIsWorse: false)
+
     public static func injector(item: Int) -> HealthIndicator {
         HealthIndicator(
             id: "injector.\(item)",
@@ -124,6 +142,10 @@ public enum HealthIndicators {
         if roles.sootByAccumulation != nil { out.append(postRegenSoot) }
         if roles.distanceSinceRegeneration != nil { out.append(regenInterval) }
         for item in roles.injectorLearningItems ?? [] { out.append(injector(item: item)) }
+        // Warm-up needs a coolant signal, which is a standard PID, and a crank
+        // needs the battery test, which only runs on a specific vehicle.
+        if profile.signals.contains(where: { $0.pid == "05" }) { out.append(warmup) }
+        if !profile.blocks.isEmpty { out.append(crank) }
         return out
     }
 }
@@ -312,7 +334,21 @@ public enum SessionHealthExtractor {
             }
         }
 
+        // Cold-start warm-up: a thermostat that opens early shows as a longer
+        // time to reach 70 °C. A warm start has no warm-up to measure.
+        if let coolant = standard["05"], let first = coolant.first, first.v < 50,
+           let warm = coolant.first(where: { $0.v >= 70 }) {
+            values[HealthIndicators.warmup.id] = Double(warm.t - first.t) / 1_000
+            counts[HealthIndicators.warmup.id] = 1
+        }
+
         let events = (try? eventLines(in: directory)) ?? []
+        if let battery = events.last(where: {
+            $0.type == "battery_test" && $0.details["startObserved"] == "true"
+        }), let crank = Double(battery.details["crankMinimumVolts"] ?? "") {
+            values[HealthIndicators.crank.id] = crank
+            counts[HealthIndicators.crank.id] = 1
+        }
         if let soot = events.last(where: { $0.type == "regen_ended" })
             .flatMap({ Double($0.details["sootAfterGL"] ?? "") }) {
             values[HealthIndicators.postRegenSoot.id] = soot

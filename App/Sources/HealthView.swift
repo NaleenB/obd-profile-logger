@@ -29,6 +29,7 @@ struct HealthView: View {
                         }
                         engineSection
                         dpfSection
+                        batterySection
                         injectorSection
                         Section {
                             Text("A trend is a change from this car's own baseline (median and robust spread), not a service-manual limit. A fault code or an absolute limit takes precedence.")
@@ -80,6 +81,7 @@ struct HealthView: View {
             $0.indicator.kind == .railError
                 || $0.indicator.kind == .egrError
                 || $0.indicator.kind == .boostError
+                || $0.indicator.kind == .warmup
         }
         if !rows.isEmpty {
             Section("Engine") {
@@ -97,6 +99,16 @@ struct HealthView: View {
         }
         if !rows.isEmpty {
             Section("DPF") {
+                ForEach(rows) { HealthRow(evaluation: $0) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var batterySection: some View {
+        let rows = store.evaluations.filter { $0.indicator.kind == .crank }
+        if !rows.isEmpty {
+            Section("Battery") {
                 ForEach(rows) { HealthRow(evaluation: $0) }
             }
         }

@@ -97,6 +97,22 @@ final class LiveModel {
     /// The ECU's own boost demand against the manifold pressure reached; a
     /// sustained deficit is the split charge-air hose signature.
     private var boostLeak = BoostLeakDetector()
+    /// Rail pressure and EGR are in swept blocks: both sides of each comparison
+    /// come from the same frame, and three consecutive frames mean a fault has
+    /// persisted for several minutes.
+    private var railDeviation = TrackingDeviationDetector(
+        direction: .low, minimumError: 15, requiredSamples: 3)
+    private var egrDeviation = TrackingDeviationDetector(
+        direction: .either, minimumError: 10, requiredSamples: 3)
+    private var overheat = SustainedThreshold(
+        threshold: 105, above: true, duration: 5, cooldown: 600)
+    private var chargingLow = SustainedThreshold(
+        threshold: 12.0, above: false, duration: 30, cooldown: 600)
+    private var chargingHigh = SustainedThreshold(
+        threshold: 15.5, above: true, duration: 10, cooldown: 600)
+    private var knownDTCs: Set<String> = []
+    private var dtcBaselineCaptured = false
+    private var dpfCloggingReported = false
     private var stallWatchdog: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     #if os(iOS)
@@ -274,6 +290,14 @@ final class LiveModel {
         gapMonitor = DataGapMonitor(threshold: 10)
         battery.reset()
         boostLeak.reset()
+        railDeviation.reset()
+        egrDeviation.reset()
+        overheat.reset()
+        chargingLow.reset()
+        chargingHigh.reset()
+        knownDTCs = []
+        dtcBaselineCaptured = false
+        dpfCloggingReported = false
         crankWatchUntil = nil
         dueSoonNotified = false
         protocolDescription = ""
@@ -2003,6 +2027,7 @@ final class LiveModel {
         if let sample = batteryCycle.voltageSample {
             feedBatteryMonitor(volts: sample.volts, rpm: sample.rpm)
         }
+        checkLiveThresholds(now: Date())
 
         if isRecording,
            Date().timeIntervalSince(lastOdometerRead) > 60 {
@@ -2208,6 +2233,7 @@ final class LiveModel {
     ) {
         self.diagnostics = diagnostics
         self.diagnosticsAt = Date()
+        checkForNewDTCs(diagnostics)
 
         let signature = DTCSnapshot.signature(diagnostics, outcomes: outcomes, readiness: readiness)
         guard snapshotGate.shouldEmit(signature) else { return }
@@ -2277,6 +2303,8 @@ final class LiveModel {
             updateAmbientFromProfile(decodedValues)
             refreshDPFSummary()
             trackBoostLeak(decodedValues)
+            trackRailAndEGR(decodedValues)
+            trackDPFClogging(decodedValues)
         }
     }
 
@@ -2379,6 +2407,145 @@ final class LiveModel {
         if !decodedValues.isEmpty { noteSample(at: sampleTime) }
         updateAmbientFromProfile(decodedValues)
         refreshDPFSummary()
+    }
+
+    // MARK: - Fault detectors
+
+    /// Rail pressure and EGR position: each pair is from the same response frame,
+    /// so the error is one instant. Three qualifying frames in a row is the
+    /// persistence test, because these blocks are swept roughly every two minutes.
+    private func trackRailAndEGR(_ decoded: [DecodedParameter]) {
+        guard let roles = profile?.roles else { return }
+        let coolant = readings.values["05"]
+        let rpm = readings.values["0C"]
+        let load = readings.values["04"]
+        let speed = readings.values["0D"]
+
+        if let rail = roles.railPressure?.value(in: decoded),
+           let target = roles.railPressureTarget?.value(in: decoded),
+           let coolant, coolant >= 70,
+           let rpm, rpm >= 1_400,
+           let load, load >= 30,
+           target >= 50 {
+            if let alert = railDeviation.ingest(actual: rail, target: target, at: Date()) {
+                raiseHealthAlert(
+                    kind: "rail_pressure",
+                    title: "Rail pressure below target",
+                    message: String(
+                        format: "Rail is %.0f MPa below target on %d consecutive sweeps (actual %.0f, target %.0f). Check the fuel filter, pump or for an injector leak.",
+                        alert.error, alert.samples, alert.actual, alert.target),
+                    details: alert.details)
+            }
+        }
+
+        if let egr = roles.egrPosition?.value(in: decoded),
+           let target = roles.egrTarget?.value(in: decoded),
+           let coolant, coolant >= 70,
+           let speed, (30...110).contains(speed),
+           let rpm, (700...2_500).contains(rpm) {
+            if let alert = egrDeviation.ingest(actual: egr, target: target, at: Date()) {
+                raiseHealthAlert(
+                    kind: "egr",
+                    title: "EGR valve not tracking target",
+                    message: String(
+                        format: "EGR is %.0f %% from target on %d consecutive sweeps (actual %.0f, target %.0f). Possible carbon or a sticking valve.",
+                        abs(alert.error), alert.samples, alert.actual, alert.target),
+                    details: alert.details)
+            }
+        }
+    }
+
+    private func trackDPFClogging(_ decoded: [DecodedParameter]) {
+        guard let judgement = profile?.roles?.dpfCloggingJudgement?.value(in: decoded),
+              judgement != 0,
+              !dpfCloggingReported
+        else { return }
+        dpfCloggingReported = true
+        raiseHealthAlert(
+            kind: "dpf_clogging",
+            title: "DPF clogging judgement raised",
+            message: "The ECU has flagged the DPF as restricted (judgement \(Int(judgement))). Check the filter and its differential-pressure sensor.",
+            details: ["judgement": String(format: "%.0f", judgement)])
+    }
+
+    /// Values that need no target: an overheating engine and a charging system
+    /// that has stopped working. Both are sustained-value tests, so a single
+    /// sample cannot fire them.
+    private func checkLiveThresholds(now: Date) {
+        if overheat.ingest(readings.values["05"], at: now) {
+            raiseHealthAlert(
+                kind: "overheat",
+                title: "Engine overheating",
+                message: String(
+                    format: "Coolant has been %.0f °C for several seconds. Stop safely and check the cooling system.",
+                    readings.values["05"] ?? 0),
+                details: ["coolantC": String(format: "%.0f", readings.values["05"] ?? 0)])
+        }
+
+        let rpm = readings.values["0C"] ?? 0
+        if rpm >= 400 {
+            if chargingLow.ingest(readings.values["42"], at: now) {
+                raiseHealthAlert(
+                    kind: "charging",
+                    title: "Charging voltage low",
+                    message: String(
+                        format: "Charging has been %.1f V for 30 s with the engine running. Check the alternator and belt.",
+                        readings.values["42"] ?? 0),
+                    details: ["volts": String(format: "%.2f", readings.values["42"] ?? 0)])
+            }
+            if chargingHigh.ingest(readings.values["42"], at: now) {
+                raiseHealthAlert(
+                    kind: "charging",
+                    title: "Charging voltage high",
+                    message: String(
+                        format: "Charging has been %.1f V for 10 s. Stop and check the alternator/regulator.",
+                        readings.values["42"] ?? 0),
+                    details: ["volts": String(format: "%.2f", readings.values["42"] ?? 0)])
+            }
+        } else {
+            chargingLow.reset()
+            chargingHigh.reset()
+        }
+    }
+
+    /// A new stored or pending code is the one detector that works for faults
+    /// this app has no signal for. The first scan of a session is the baseline,
+    /// so a code that was already there does not notify every drive.
+    private func checkForNewDTCs(_ diagnostics: VehicleDiagnostics) {
+        let codes = Set(diagnostics.modules.flatMap(\.allCodes))
+        defer {
+            knownDTCs = codes
+            dtcBaselineCaptured = true
+        }
+        guard dtcBaselineCaptured else { return }
+        let new = codes.subtracting(knownDTCs)
+        guard !new.isEmpty else { return }
+        let modules = diagnostics.modules
+            .filter { !Set($0.allCodes).isDisjoint(with: new) }
+            .map(\.module)
+        raiseHealthAlert(
+            kind: "dtc",
+            title: "New fault code",
+            message: "\(new.sorted().joined(separator: ", ")) on \(modules.joined(separator: ", ")). Open OBDLogger for the scan.",
+            details: [
+                "codes": new.sorted().joined(separator: ","),
+                "modules": modules.joined(separator: ",")
+            ])
+    }
+
+    private func raiseHealthAlert(
+        kind: String,
+        title: String,
+        message: String,
+        details: [String: String] = [:]
+    ) {
+        var payload = details
+        payload["kind"] = kind
+        payload["title"] = title
+        payload["message"] = message
+        session.event(.healthAlert, payload)
+        notice = message
+        RegenNotifier.shared.healthAlert(title: title, body: message)
     }
 
     // MARK: - Coverage

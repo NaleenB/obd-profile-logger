@@ -190,6 +190,9 @@ public enum SessionEventType: String, Codable {
     /// Sustained underboost under load: the data signature of a charge-air
     /// leak, which is what a split intercooler hose is.
     case boostLeakSuspected = "boost_leak_suspected"
+    /// A detector fired for another common failure path (rail, EGR, cooling,
+    /// charging, DPF clogging, a new DTC). `kind` in the details says which.
+    case healthAlert = "health_alert"
     case tripSnapshot = "trip_snapshot"
     case dataGap = "data_gap"
     case dataResumed = "data_resumed"

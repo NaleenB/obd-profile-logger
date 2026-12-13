@@ -50,6 +50,10 @@ final class HealthArchiveTests: XCTestCase {
         XCTAssertEqual(trip.values[HealthIndicators.postRegenSoot.id] ?? 0, 1.5, accuracy: 0.1)
         XCTAssertEqual(trip.values[HealthIndicators.regenInterval.id] ?? 0, 750, accuracy: 15)
         XCTAssertNotNil(trip.values[HealthIndicators.injector(item: 78).id])
+        XCTAssertEqual(trip.values[HealthIndicators.warmup.id] ?? 0, 322, accuracy: 90)
+        if let trial = byID["20261210-164701-1594"] {
+            XCTAssertEqual(trial.values[HealthIndicators.crank.id] ?? 0, 11.83, accuracy: 0.1)
+        }
 
         // Every finished session that carries the Outlander profile must
         // produce at least the DPF indicators; a nil here means the extractor

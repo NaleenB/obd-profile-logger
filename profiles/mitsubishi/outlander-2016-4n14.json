@@ -147,6 +147,10 @@
     "boostTarget": {
       "lid": "4F",
       "itemNumber": 217
+    },
+    "dpfCloggingJudgement": {
+      "lid": "2A",
+      "itemNumber": 545
     }
   },
   "service": {

@@ -219,6 +219,9 @@ public struct VehicleProfile: Codable, Equatable {
         /// The ECU's own boost demand (absolute kPa). Compared with manifold
         /// pressure under load, it is the charge-air leak detector.
         public let boostTarget: Role?
+        /// The ECU's own DPF clogging judgement; non-zero means it has decided
+        /// the filter is restricted.
+        public let dpfCloggingJudgement: Role?
         /// The injector small-quantity learning cells. Each is tracked against
         /// its own baseline; a drift points at one injector and pressure.
         public let injectorLearningItems: [Int]?
@@ -480,6 +483,7 @@ extension VehicleProfile {
             try check(roles.egrTarget, "EGR target")
             try check(roles.dpfPressure, "DPF pressure")
             try check(roles.boostTarget, "boost target")
+            try check(roles.dpfCloggingJudgement, "DPF clogging judgement")
             for item in roles.injectorLearningItems ?? [] {
                 try require(parametersByLID.values.contains { $0[item] != nil },
                            "injector learning item \(item) is not defined")

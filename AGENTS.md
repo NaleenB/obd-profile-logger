@@ -183,6 +183,19 @@ notification. This car normally tracks within a few kPa (median 4, p95 12, max 1
 on the 11 Dec drive), so the threshold clears transients. The same deficit is a
 `boost.error_kpa` baseline indicator, for a slow or marginal leak.
 
+**The other common failures get the same treatment.** Rail pressure against its
+target (15 MPa low for three consecutive swept frames under load) catches a
+clogging filter, a failing pump or an injector leak; EGR position against its
+target (10 % off for three frames) catches carbon and a sticking valve; coolant at
+105 °C for five seconds catches a cooling failure; charging below 12.0 V for 30 s
+or above 15.5 V for 10 s catches the alternator; a non-zero DPF clogging judgement
+catches the ECU's own restriction decision; and any new stored or pending code is
+a catch-all for faults this app has no signal for. These write `health_alert` with
+a `kind`, and all use the same notification channel. Rail and EGR use the swept
+blocks because actual and target are in the same frame; persistence over three
+frames (several minutes) is deliberate. A normal frame resets the counters so
+three bad frames separated by healthy ones cannot add up.
+
 ## Build, test, deploy
 
 ```bash
@@ -410,7 +423,8 @@ the shipped health baseline computes the same 2000 rpm / 60 g/s Δp inside
 The health layer itself is wired: `SessionHealthExtractor` + `HealthBaseline`, a
 Health screen and alerts, bootstrapped from the 18 archived sessions. Its
 indicators are rail, EGR and boost tracking, DPF reference Δp, post-regeneration
-soot, distance between regenerations and every injector learning cell.
+soot, distance between regenerations, cold-start warm-up time, crank minimum
+voltage and every injector learning cell.
 
 Not yet observed: the 10-minute reconnect window (procedure:
 [`docs/reconnect-checklist.md`](docs/reconnect-checklist.md)),
@@ -419,8 +433,9 @@ quiet mode past its entry
 been watched waking back out of it), and the reconnect fallback on a stale
 peripheral — that path was duplicated from the manual connect, not induced on the
 phone. The DPF local notifications, the 4 Hz crank watch, the live boost-leak
-detector, the Health screen and the health alerts are new and untested on
-hardware; the first health alert needs three consecutive shifted sessions. Connection generations are unit-tested, but superseded BLE callbacks
+detector, the rail/EGR/overheat/charging/DTC/DPF-clogging detectors, the Health
+screen and the health alerts are new and untested on hardware; the first health
+alert needs three consecutive shifted sessions. Connection generations are unit-tested, but superseded BLE callbacks
 have not been forced on hardware. Sessions `20261107-100221-5A20` and
 `20261108-110830-73E9` end at `adapter_disconnected` with no `session_stopped`
 and no `finishedAt`: an unfinished session can mean the app was suspended
