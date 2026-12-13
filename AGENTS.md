@@ -149,6 +149,17 @@ never fed to the data-gap monitor. `0101` readiness bytes are recorded in
 discarded, and they are the standard-OBD evidence of which monitors the ECU
 supports and has completed.
 
+**Regeneration advisories, not control.** The ECU schedules and performs every
+regeneration; the app only observes it. iOS local notifications are posted when a
+regeneration starts, completes or is interrupted, and at 90 % of the profile's
+`distanceSinceRegeneration`/`regenerationDistanceThreshold` (fallback
+`sootThreshold`) — values and limits come from the profile, and the app never
+commands a regeneration. The normal battery feed is about 1 Hz and can step over
+a 1–2 s crank, so the first minute of a recording samples voltage and rpm at
+about 4 Hz (`crankWatch`) to grade a start made after Connect; session
+`20261111-105636-C7CB` shows a crank that was present only in the manufacturer
+`01` block.
+
 ## Build, test, deploy
 
 ```bash
@@ -357,18 +368,27 @@ export, locked-screen background recording on the iPhone, and the 10-minute idle
 disconnect (session `20261105-124750-3E44` closed itself 10m02s after the last
 sample, with the gap recorded as `data_gap_ended` / `recording_stopped`).
 
+The first real regeneration was captured on 11 Dec 2026 (session
+`20261111-105636-C7CB`): the ECU's distance2 counter reached its 750 km threshold
+at 80,823 km with soot at 2.6 g/L, well below the 9.3 g/L soot threshold; the
+temperature detector recorded 568 s (the thermal window) while the ECU's own
+timers put the active burn at ~4 min. Soot fell 2.60 → 1.50 g/L, the count went
+123 → 124, and the distance reset. That session is the evidence for the
+distance-first trigger and for the detector overstating duration.
+
 `ReferencePointDetector` and the general `HealthEvaluator` paths are retained for
 baseline learning but are not wired into the shipped dashboard; their tests are
 not evidence about app behaviour.
 
 Not yet observed: the 10-minute reconnect window (procedure:
 [`docs/reconnect-checklist.md`](docs/reconnect-checklist.md)),
-regeneration detection against a real regeneration, quiet mode past its entry
+quiet mode past its entry
 (silence is announced and the loop degrades as designed, but the car has not yet
 been watched waking back out of it), and the reconnect fallback on a stale
 peripheral — that path was duplicated from the manual connect, not induced on the
-phone. Connection generations are unit-tested, but superseded BLE callbacks have
-not been forced on hardware. Sessions `20261107-100221-5A20` and
+phone. The DPF local notifications and the 4 Hz crank watch are new and untested
+on hardware. Connection generations are unit-tested, but superseded BLE callbacks
+have not been forced on hardware. Sessions `20261107-100221-5A20` and
 `20261108-110830-73E9` end at `adapter_disconnected` with no `session_stopped`
 and no `finishedAt`: an unfinished session can mean the app was suspended
 mid-reconnect, not that it crashed. The 8 Nov console shows what that looks

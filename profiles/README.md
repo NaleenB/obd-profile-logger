@@ -115,7 +115,11 @@ features that need one (odometer, DPF summary, priority polling) stay absent.
   "sootByPressure": { "lid": "11", "itemNumber": 156 },
   "regenerationCount": { "lid": "12", "itemNumber": 148 },
   "regenerationMode": { "lid": "12", "itemNumber": 116 },
-  "ambientTemperature": { "lid": "02", "itemNumber": 43 }
+  "ambientTemperature": { "lid": "02", "itemNumber": 43 },
+  "distanceSinceRegeneration": { "lid": "11", "itemNumber": 154 },
+  "regenerationDistanceThreshold": { "lid": "16", "itemNumber": 196 },
+  "sootThreshold": { "lid": "16", "itemNumber": 194 },
+  "regenerationRemainingTime": { "lid": "58", "itemNumber": 318 }
 }
 ```
 
@@ -123,6 +127,13 @@ Roles include a LID because item numbers are not guaranteed to be globally uniqu
 `ambientTemperature` is the vehicle's own outside-air sensor. Without it the app
 falls back to intake air (`010F`) at connect, which is only ambient while the
 engine and engine bay are cold.
+
+The last four roles drive the DPF advisories. `distanceSinceRegeneration` and
+`regenerationDistanceThreshold` are compared first, because this car reaches its
+750 km distance trigger long before the 9.3 g/L soot threshold; `sootThreshold`
+is the fallback. The app posts a local notification at 90 % of either threshold
+(about 75 km or 0.9 g/L of warning) and again when a regeneration starts, finishes
+or is interrupted. The values are the ECU's own; the app never triggers anything.
 
 ### `calibrationIDs` and `vinPrefixes`
 

@@ -99,6 +99,22 @@
     "ambientTemperature": {
       "lid": "02",
       "itemNumber": 43
+    },
+    "distanceSinceRegeneration": {
+      "lid": "11",
+      "itemNumber": 154
+    },
+    "regenerationDistanceThreshold": {
+      "lid": "16",
+      "itemNumber": 196
+    },
+    "sootThreshold": {
+      "lid": "16",
+      "itemNumber": 194
+    },
+    "regenerationRemainingTime": {
+      "lid": "58",
+      "itemNumber": 318
     }
   },
   "service": {

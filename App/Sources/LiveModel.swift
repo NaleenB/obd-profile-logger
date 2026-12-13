@@ -131,6 +131,13 @@ final class LiveModel {
     /// Bounds the audit traffic to one request every two seconds. It shares the
     /// serialised adapter with live sampling, so it must stay a background cost.
     private var lastCoverageAt = Date.distantPast
+    /// The first minute of a recording samples voltage and rpm faster than the
+    /// normal cycle so a crank made after Connect is not stepped over. The
+    /// normal cycle reads them at ~1 Hz; a crank lasts one to two seconds.
+    private var crankWatchUntil: Date?
+    /// True once the "next regeneration is close" advisory has been posted for
+    /// the current accumulation. Cleared by a completed regeneration.
+    private var dueSoonNotified = false
 
     /// Roughly 10 s between DTC scans at the current poll cadence.
     private let dtcScanInterval: TimeInterval = 10
@@ -263,6 +270,8 @@ final class LiveModel {
         didInitialReads = false
         gapMonitor = DataGapMonitor(threshold: 10)
         battery.reset()
+        crankWatchUntil = nil
+        dueSoonNotified = false
         protocolDescription = ""
         detectedProtocolNumber = nil
         protocolDetectionIsProvisional = false
@@ -1316,6 +1325,11 @@ final class LiveModel {
             )
             syncRecordingState()
             OBDLog.recording.notice("session started profile \(self.profileID, privacy: .public)")
+            // A crank made just after Connect can fall between the normal
+            // 1 Hz battery reads; watch it faster for the first minute.
+            crankWatchUntil = Date().addingTimeInterval(60)
+            dueSoonNotified = false
+            RegenNotifier.shared.requestAuthorization()
             emitCoverageSummary(phase: "start")
             lastSessionURL = session.directory
             if let existing = exportURL { SessionArchive.discard(existing) }
@@ -1340,6 +1354,7 @@ final class LiveModel {
                 "peakTempC": String(format: "%.0f", peak),
                 "truncated": "true"
             ])
+            RegenNotifier.shared.regenInterrupted()
         }
         emitCachedSnapshot(phase: "end")
         emitCoverageSummary(phase: "end")
@@ -1478,6 +1493,45 @@ final class LiveModel {
         batteryReport = report
         OBDLog.recording.notice("battery verdict \(report.verdict.rawValue, privacy: .public), start observed \(report.startObserved ? "true" : "false", privacy: .public)")
         session.event(.batteryTest, report.eventDetails)
+    }
+
+    /// Samples voltage and rpm at roughly 4 Hz for the first minute of a
+    /// recording.
+    ///
+    /// The normal battery feed is once per polling cycle, so a crank can fall
+    /// entirely between two readings. Session `20261111-105636-C7CB` is the
+    /// evidence: the crank was 10.77 V / 175 rpm at 10:56:48.9, between the
+    /// cycle's 12.00 V and 759 rpm observations, and the battery test honestly
+    /// said no start was observed. This loop feeds the monitor directly and
+    /// exits as soon as the engine is running.
+    private func crankWatch(using elm: ELMClient, generation: ConnectionEpoch.Token) async {
+        guard let until = crankWatchUntil else { return }
+        defer { crankWatchUntil = nil }
+
+        while Date() < until, isCurrent(generation) {
+            let rpmReply = try? await elm.send("010C", timeout: 0.6)
+            guard isCurrent(generation) else { return }
+            let voltsReply = try? await elm.send("0142", timeout: 0.6)
+            guard isCurrent(generation) else { return }
+
+            let rpm = decodeStandard(0x0C, from: rpmReply)
+            if let volts = decodeStandard(0x42, from: voltsReply) {
+                battery.ingest(VoltageSample(
+                    atMs: batteryClock.nowMs(),
+                    volts: volts,
+                    rpm: rpm))
+            }
+
+            // The engine running ends the watch; the normal cycle takes over,
+            // and the monitor already has the pre-crank and crank samples if
+            // they happened.
+            if battery.currentPhase == .running { return }
+
+            // This is loop progress, not a stall, so the stall watchdog must
+            // not fire during a long watch.
+            lastLoopTick = Date()
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
     }
 
     // MARK: - Data gaps
@@ -1910,6 +1964,15 @@ final class LiveModel {
         // broadcast: the TCM answers the same request on this car and its speed
         // or bitmap would otherwise be attributed to the engine.
         await selectEngineHeader(using: elm)
+
+        // The normal 1 Hz battery reads can step over a one-to-two second
+        // crank. Watch faster for the first minute of a recording so a start
+        // made after Connect is actually graded.
+        if crankWatchUntil != nil {
+            await crankWatch(using: elm, generation: generation)
+            guard isCurrent(generation) else { return }
+            await selectEngineHeader(using: elm)
+        }
 
         // Keep this cycle's observations together. The battery monitor must not
         // combine a fresh voltage with an RPM cached from an earlier cycle, or a
@@ -2526,6 +2589,37 @@ final class LiveModel {
             regenerationCount: count.map(Int.init),
             regenerationMode: mode
         )
+        checkDPFDueSoon()
+    }
+
+    /// Posts the "next regeneration is close" advisory once per accumulation.
+    ///
+    /// The ECU's own distance and soot thresholds are the source; the profile
+    /// supplies both the value and the limit, so a vehicle without them simply
+    /// produces no advisory. Distance is checked first because this car reaches
+    /// its 750 km distance threshold long before the 9.3 g/L soot threshold.
+    private func checkDPFDueSoon() {
+        guard isRecording, !dueSoonNotified, let roles = profile?.roles else { return }
+        let distance = roles.distanceSinceRegeneration?.value(in: manufacturer.values)
+        let distanceThreshold = roles.regenerationDistanceThreshold?.value(in: manufacturer.values)
+        let soot = roles.sootByAccumulation?.value(in: manufacturer.values)
+        let sootThreshold = roles.sootThreshold?.value(in: manufacturer.values)
+
+        if DPFReminder.isDue(value: distance, threshold: distanceThreshold) {
+            dueSoonNotified = true
+            RegenNotifier.shared.dpfDueSoon(
+                distanceKm: distance,
+                thresholdKm: distanceThreshold,
+                soot: nil,
+                sootThreshold: nil)
+        } else if DPFReminder.isDue(value: soot, threshold: sootThreshold) {
+            dueSoonNotified = true
+            RegenNotifier.shared.dpfDueSoon(
+                distanceKm: nil,
+                thresholdKm: nil,
+                soot: soot,
+                sootThreshold: sootThreshold)
+        }
     }
 
     /// Regeneration is detected from the filter temperature rather than the ECU's
@@ -2536,10 +2630,16 @@ final class LiveModel {
         case .started(let temp):
             regenSootAtStart = profile?.roles?.sootByAccumulation?
                 .value(in: manufacturer.values)
+            let remaining = profile?.roles?.regenerationRemainingTime?
+                .value(in: manufacturer.values)
             var details: [String: String] = ["dpfTempC": String(format: "%.0f", temp)]
             if let soot = regenSootAtStart { details["sootBeforeGL"] = String(format: "%.2f", soot) }
             if let odometerKm { details["odometerKm"] = String(odometerKm) }
             session.event(.regenStarted, details)
+            RegenNotifier.shared.regenStarted(
+                tempC: temp,
+                sootBefore: regenSootAtStart,
+                remainingSeconds: remaining)
 
         case .ended(let duration, let peak):
             var details: [String: String] = [
@@ -2547,14 +2647,22 @@ final class LiveModel {
                 "peakTempC": String(format: "%.0f", peak)
             ]
             if let soot = regenSootAtStart { details["sootBeforeGL"] = String(format: "%.2f", soot) }
-            if let after = profile?.roles?.sootByAccumulation?
-                .value(in: manufacturer.values) {
-                details["sootAfterGL"] = String(format: "%.2f", after)
-            }
-            if let before = regenSootAtStart {
-                details["sootBurnedGL"] = String(format: "%.2f", max(0, before - (Double(details["sootAfterGL"] ?? "") ?? before)))
+            let after = profile?.roles?.sootByAccumulation?
+                .value(in: manufacturer.values)
+            if let after { details["sootAfterGL"] = String(format: "%.2f", after) }
+            var burned: Double?
+            if let before = regenSootAtStart, let after {
+                burned = max(0, before - after)
+                details["sootBurnedGL"] = String(format: "%.2f", burned ?? 0)
             }
             session.event(.regenEnded, details)
+            RegenNotifier.shared.regenComplete(
+                duration: duration,
+                peakC: peak,
+                burned: burned)
+            // The distance/soot accumulation restarts after a completed burn,
+            // so the next advisory may fire again.
+            dueSoonNotified = false
             regenSootAtStart = nil
 
         case nil:

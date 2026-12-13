@@ -197,6 +197,17 @@ public struct VehicleProfile: Codable, Equatable {
         /// The vehicle's own outside-air sensor, when it has one. A profile that
         /// does not declare it keeps the intake-air proxy instead.
         public let ambientTemperature: Role?
+        /// Distance accumulated since the last completed regeneration, and the
+        /// distance at which the ECU will schedule the next one. Together they
+        /// let the app warn before the threshold rather than after the fact.
+        public let distanceSinceRegeneration: Role?
+        public let regenerationDistanceThreshold: Role?
+        /// The ECU's soot loading at which it would start a regeneration. Used
+        /// only as a fallback advisory: this car reaches its distance threshold
+        /// long before the soot threshold.
+        public let sootThreshold: Role?
+        /// The ECU's own countdown while a regeneration is active.
+        public let regenerationRemainingTime: Role?
     }
 
     public let schemaVersion: Int
@@ -445,6 +456,10 @@ extension VehicleProfile {
             try check(roles.regenerationCount, "regeneration count")
             try check(roles.regenerationMode, "regeneration mode")
             try check(roles.ambientTemperature, "ambient temperature")
+            try check(roles.distanceSinceRegeneration, "distance since regeneration")
+            try check(roles.regenerationDistanceThreshold, "regeneration distance threshold")
+            try check(roles.sootThreshold, "soot threshold")
+            try check(roles.regenerationRemainingTime, "regeneration remaining time")
             for raw in roles.priorityLIDs ?? [] {
                 guard let lid = UInt8(raw, radix: 16) else {
                     throw VehicleProfileError.malformed("priority LID '\(raw)' is not a hex byte")
