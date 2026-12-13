@@ -7,6 +7,8 @@ import OBDCore
 struct ContentView: View {
     @State private var model = LiveModel()
     @State private var showingSessions = false
+    @State private var showingHealth = false
+    @State private var health = HealthStore()
     /// Drives the age of the last reading. It has to be a clock on this side:
     /// when the car stops answering, nothing else on screen changes.
     @State private var now = Date()
@@ -84,6 +86,17 @@ struct ContentView: View {
         .sheet(isPresented: $showingSessions) {
             SessionsView(activeSessionID: model.activeSessionID) { deleted in
                 model.handleSessionsDeleted(deleted)
+            }
+        }
+        .sheet(isPresented: $showingHealth) {
+            HealthView(store: health)
+        }
+        .onChange(of: model.recording) { old, new in
+            // A finished session is the only moment the health vector changes;
+            // evaluate it while the app is still active so an alert is not
+            // delayed until the next launch.
+            if old.isRecording, !new.isRecording {
+                Task { await health.refresh() }
             }
         }
         #if os(macOS)
@@ -301,11 +314,20 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
 
             HStack(spacing: 12) {
+                Button("Health") {
+                    showingHealth = true
+                }
+                .buttonStyle(.bordered)
+
                 Button("Sessions") {
                     showingSessions = true
                 }
                 .buttonStyle(.bordered)
 
+                Spacer()
+            }
+
+            HStack(spacing: 12) {
                 Button(preparingExport ? "Preparing…" : "Prepare export") {
                     preparingExport = true
                     Task {

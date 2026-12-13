@@ -160,6 +160,20 @@ about 4 Hz (`crankWatch`) to grade a start made after Connect; session
 `20261111-105636-C7CB` shows a crank that was present only in the manufacturer
 `01` block.
 
+**Engine health is a change from this car's own baseline.** `SessionHealthExtractor`
+reduces each finished session to a small vector: rail and EGR tracking errors
+(each pair from the same response frame), DPF Δp at a 2000 rpm / 60 g/s reference
+point, post-regeneration soot, the distance between regenerations, and every
+injector learning cell. It reads the session directory, not live state; a value
+whose operating condition never held is absent, not zero. `HealthBaseline` compares
+the latest value with the median and MAD of the previous sessions: `watch` at
+2.5 robust deviations past the indicator's floor, `alert` only after three
+consecutive sessions in the same direction. A trend is explicitly heuristic; a
+fault code or a service-manual limit takes precedence. The health roles live in
+the profile, and the Health screen shows the baseline, the session count and the
+observation date. The same notification channel posts an alert when an indicator
+reaches `alert`; the first five comparable sessions only learn.
+
 ## Build, test, deploy
 
 ```bash
@@ -376,9 +390,13 @@ timers put the active burn at ~4 min. Soot fell 2.60 → 1.50 g/L, the count wen
 123 → 124, and the distance reset. That session is the evidence for the
 distance-first trigger and for the detector overstating duration.
 
-`ReferencePointDetector` and the general `HealthEvaluator` paths are retained for
-baseline learning but are not wired into the shipped dashboard; their tests are
-not evidence about app behaviour.
+`ReferencePointDetector` is retained as the standalone reference-point detector;
+the shipped health baseline computes the same 2000 rpm / 60 g/s Δp inside
+`SessionHealthExtractor`, and the general `HealthEvaluator` bands remain unwired.
+The health layer itself is wired: `SessionHealthExtractor` + `HealthBaseline`, a
+Health screen and alerts, bootstrapped from the 18 archived sessions. Its
+indicators are rail and EGR tracking, DPF reference Δp, post-regeneration soot,
+distance between regenerations and every injector learning cell.
 
 Not yet observed: the 10-minute reconnect window (procedure:
 [`docs/reconnect-checklist.md`](docs/reconnect-checklist.md)),
@@ -386,8 +404,9 @@ quiet mode past its entry
 (silence is announced and the loop degrades as designed, but the car has not yet
 been watched waking back out of it), and the reconnect fallback on a stale
 peripheral — that path was duplicated from the manual connect, not induced on the
-phone. The DPF local notifications and the 4 Hz crank watch are new and untested
-on hardware. Connection generations are unit-tested, but superseded BLE callbacks
+phone. The DPF local notifications, the 4 Hz crank watch, the Health screen and
+the health alerts are new and untested on hardware; the first health alert needs
+three consecutive shifted sessions. Connection generations are unit-tested, but superseded BLE callbacks
 have not been forced on hardware. Sessions `20261107-100221-5A20` and
 `20261108-110830-73E9` end at `adapter_disconnected` with no `session_stopped`
 and no `finishedAt`: an unfinished session can mean the app was suspended

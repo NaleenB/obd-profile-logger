@@ -64,6 +64,11 @@ final class RegenNotifier: NSObject, UNUserNotificationCenterDelegate {
         post(title: "DPF regeneration due soon", body: body)
     }
 
+    /// A sustained change from the car's own baseline, not a live threshold.
+    func healthAlert(title: String, body: String) {
+        post(title: title, body: body)
+    }
+
     private func post(title: String, body: String) {
         let content = UNMutableNotificationContent()
         content.title = title
@@ -95,5 +100,6 @@ final class RegenNotifier {
     func regenComplete(duration: TimeInterval, peakC: Double, burned: Double?) {}
     func regenInterrupted() {}
     func dpfDueSoon(distanceKm: Double?, thresholdKm: Double?, soot: Double?, sootThreshold: Double?) {}
+    func healthAlert(title: String, body: String) {}
 }
 #endif

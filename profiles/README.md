@@ -119,7 +119,14 @@ features that need one (odometer, DPF summary, priority polling) stay absent.
   "distanceSinceRegeneration": { "lid": "11", "itemNumber": 154 },
   "regenerationDistanceThreshold": { "lid": "16", "itemNumber": 196 },
   "sootThreshold": { "lid": "16", "itemNumber": 194 },
-  "regenerationRemainingTime": { "lid": "58", "itemNumber": 318 }
+  "regenerationRemainingTime": { "lid": "58", "itemNumber": 318 },
+  "railPressure": { "lid": "4C", "itemNumber": 63 },
+  "railPressureTarget": { "lid": "4C", "itemNumber": 64 },
+  "egrPosition": { "lid": "47", "itemNumber": 16 },
+  "egrTarget": { "lid": "47", "itemNumber": 17 },
+  "dpfPressure": { "lid": "10", "itemNumber": 120 },
+  "injectorLearningItems": [78, 79, 80, 81, 82, 83, 84, 85, 86, 87,
+                            88, 89, 90, 91, 92, 93, 94, 95, 96, 97]
 }
 ```
 
@@ -134,6 +141,13 @@ The last four roles drive the DPF advisories. `distanceSinceRegeneration` and
 is the fallback. The app posts a local notification at 90 % of either threshold
 (about 75 km or 0.9 g/L of warning) and again when a regeneration starts, finishes
 or is interrupted. The values are the ECU's own; the app never triggers anything.
+
+The final group supplies the engine-health indicators. `railPressure` and its
+target are compared from the **same response frame**, and so are the EGR pair, so
+the error describes one instant rather than two samples minutes apart.
+`dpfPressure` is read at a steady 2000 rpm / 60 g/s reference point. Each item in
+`injectorLearningItems` gets its own baseline, because a drift points at one
+injector and pressure. A profile without these roles simply has no health rows.
 
 ### `calibrationIDs` and `vinPrefixes`
 

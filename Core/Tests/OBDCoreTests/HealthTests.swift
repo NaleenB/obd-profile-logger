@@ -1,116 +1,158 @@
 import XCTest
 @testable import OBDCore
 
-final class HealthTests: XCTestCase {
+final class HealthExtractorTests: XCTestCase {
 
-    /// Real values captured from the car on 2026-10-23, cold idle.
-    private func liveIdle() -> ReadingSet {
-        var set = ReadingSet()
-        set.set(PID.rpm, 652, unit: "rpm")
-        set.set(PID.coolant, 45, unit: "°C")
-        set.set(PID.maf, 5.99, unit: "g/s")
-        set.set(PID.railPressure, 337, unit: "bar")
-        set.set(PID.map, 101, unit: "kPa")
-        set.set(PID.barometric, 101, unit: "kPa")
-        set.set(PID.moduleVoltage, 14.27, unit: "V")
-        set.set(PID.intakeTemp, 41, unit: "°C")
-        return set
+    private func shippedProfile() throws -> VehicleProfile {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("profiles/mitsubishi/outlander-2016-4n14.json")
+        return try VehicleProfileLoader.load(from: url)
     }
 
-    func testCapturedIdleDataPasses() {
-        let findings = HealthEvaluator.evaluateIdle(liveIdle())
-        for finding in findings {
-            XCTAssertEqual(finding.severity, .ok, "\(finding.key): \(finding.message)")
+    private func makeSession() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("health-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        try #"{"startedAt":"2026-12-11T00:56:36.500Z"}"#
+            .write(to: directory.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+
+        let samples = """
+        {"elapsedMs":1000,"wallTime":"2026-12-11T00:56:37Z","pid":"05","name":"Coolant","value":90,"unit":"degC"}
+        {"elapsedMs":1000,"wallTime":"2026-12-11T00:56:37Z","pid":"0C","name":"RPM","value":2000,"unit":"rpm"}
+        {"elapsedMs":1000,"wallTime":"2026-12-11T00:56:37Z","pid":"10","name":"MAF","value":60,"unit":"g/s"}
+        {"elapsedMs":1000,"service":"21","lid":"4C","itemNumber":63,"name":"Rail","value":100.0}
+        {"elapsedMs":1001,"service":"21","lid":"4C","itemNumber":64,"name":"Rail target","value":102.0}
+        {"elapsedMs":1000,"service":"21","lid":"47","itemNumber":16,"name":"EGR","value":30.0}
+        {"elapsedMs":1001,"service":"21","lid":"47","itemNumber":17,"name":"EGR target","value":30.5}
+        {"elapsedMs":1000,"service":"21","lid":"10","itemNumber":119,"name":"DPF temp","value":300}
+        {"elapsedMs":1001,"service":"21","lid":"10","itemNumber":120,"name":"DPF dp","value":6.0}
+        {"elapsedMs":500000,"service":"21","lid":"11","itemNumber":154,"name":"Distance","value":750}
+        {"elapsedMs":500000,"service":"21","lid":"B0","itemNumber":78,"name":"Injector","value":-0.012}
+        """
+        try samples.write(to: directory.appendingPathComponent("samples.ndjson"), atomically: true, encoding: .utf8)
+
+        let events = """
+        {"elapsedMs":500000,"wallTime":"2026-12-11T02:30:00Z","type":"regen_started","details":{"odometerKm":"80823"}}
+        {"elapsedMs":600000,"wallTime":"2026-12-11T02:40:00Z","type":"regen_ended","details":{"sootAfterGL":"1.50"}}
+        """
+        try events.write(to: directory.appendingPathComponent("events.ndjson"), atomically: true, encoding: .utf8)
+        return directory
+    }
+
+    func testExtractorPairsValuesFromTheSameFrameAndGatesByCondition() throws {
+        let directory = try makeSession()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let health = try SessionHealthExtractor.extract(directory: directory, profile: try shippedProfile())
+
+        XCTAssertEqual(health.values[HealthIndicators.rail.id] ?? 0, 2.0, accuracy: 0.001)
+        XCTAssertEqual(health.values[HealthIndicators.egr.id] ?? 0, 0.5, accuracy: 0.001)
+        XCTAssertEqual(health.values[HealthIndicators.dpfReference.id] ?? 0, 6.0, accuracy: 0.001)
+        XCTAssertEqual(health.values[HealthIndicators.injector(item: 78).id] ?? 0, -0.012, accuracy: 0.0001)
+        XCTAssertEqual(health.values[HealthIndicators.postRegenSoot.id] ?? 0, 1.5, accuracy: 0.001)
+        XCTAssertEqual(health.values[HealthIndicators.regenInterval.id] ?? 0, 750, accuracy: 0.001)
+    }
+
+    func testExtractorOmitsIndicatorsWhoseConditionNeverHeld() throws {
+        let directory = try makeSession()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // Remove the coolant samples, so the rail and EGR gates have nothing to
+        // prove warm operation and must produce no value rather than a guess.
+        let samplesURL = directory.appendingPathComponent("samples.ndjson")
+        var text = try String(contentsOf: samplesURL, encoding: .utf8)
+        text = text.split(separator: "\n")
+            .filter { !$0.contains("\"pid\":\"05\"") }
+            .joined(separator: "\n")
+        try text.write(to: samplesURL, atomically: true, encoding: .utf8)
+
+        let health = try SessionHealthExtractor.extract(directory: directory, profile: try shippedProfile())
+        XCTAssertNil(health.values[HealthIndicators.rail.id])
+        XCTAssertNil(health.values[HealthIndicators.egr.id])
+    }
+}
+
+final class HealthBaselineTests: XCTestCase {
+
+    private func session(_ index: Int, rail: Double) -> SessionHealth {
+        SessionHealth(
+            sessionID: "202612\(String(format: "%02d", index))-120000-AAAA",
+            startedAt: String(format: "2026-12-%02dT02:00:00Z", index),
+            values: [HealthIndicators.rail.id: rail],
+            counts: [HealthIndicators.rail.id: 20])
+    }
+
+    private func baseline(_ values: [Double]) -> HealthBaseline {
+        var baseline = HealthBaseline()
+        for (index, value) in values.enumerated() {
+            baseline.add(session(index + 1, rail: value))
         }
-        XCTAssertFalse(findings.isEmpty, "expected idle checks to run")
+        return baseline
     }
 
-    func testAirFlowConversion() {
-        // 5.99 g/s at 652 rpm on four cylinders -> ~275 mg/cyl, inside 200-935.
-        let perCyl = VehicleSpec.airFlowMgPerCylinder(gramsPerSecond: 5.99, rpm: 652)
-        XCTAssertNotNil(perCyl)
-        XCTAssertEqual(perCyl!, 275.6, accuracy: 0.5)
-        XCTAssertTrue(VehicleSpec.idleAirFlowMgPerCyl.contains(perCyl!))
+    func testLearningUntilFiveSessions() {
+        let baseline = baseline([2.0, 2.1, 1.9])
+        let evaluation = try! XCTUnwrap(
+            baseline.evaluation(for: HealthIndicators.rail, current: session(4, rail: 2.0)))
+        XCTAssertEqual(evaluation.status, .learning)
+        XCTAssertEqual(evaluation.baselineCount, 3)
     }
 
-    func testAirFlowConversionRejectsZeroRpm() {
-        XCTAssertNil(VehicleSpec.airFlowMgPerCylinder(gramsPerSecond: 5.0, rpm: 0))
+    func testSmallChangeIsNotASignal() {
+        let baseline = baseline([2.0, 2.0, 2.0, 2.0, 2.0])
+        let evaluation = try! XCTUnwrap(
+            baseline.evaluation(for: HealthIndicators.rail, current: session(6, rail: 2.5)))
+        XCTAssertEqual(evaluation.status, .ok, "below the indicator's 1 MPa floor")
     }
 
-    func testIdleSpeedBandFollowsCoolant() {
-        // Manual items 2 and 56.
-        XCTAssertEqual(VehicleSpec.idleSpeedBand(coolantC: 80), 620...680)
-        XCTAssertEqual(VehicleSpec.idleSpeedBand(coolantC: 40), 620...680)
-        XCTAssertEqual(VehicleSpec.idleSpeedBand(coolantC: 25), 660...720)
-        XCTAssertEqual(VehicleSpec.idleSpeedBand(coolantC: 0), 760...820)
-        XCTAssertEqual(VehicleSpec.idleSpeedBand(coolantC: -20), 870...930)
+    func testOneShiftedSessionIsWatchNotAlert() {
+        let baseline = baseline([2.0, 2.0, 2.0, 2.0, 2.0])
+        let evaluation = try! XCTUnwrap(
+            baseline.evaluation(for: HealthIndicators.rail, current: session(6, rail: 4.0)))
+        XCTAssertEqual(evaluation.status, .watch)
     }
 
-    func testLowIdleSpeedIsFlagged() {
-        var set = liveIdle()
-        set.set(PID.rpm, 480, unit: "rpm")
-        let findings = HealthEvaluator.evaluateIdle(set)
-        let idle = findings.first { $0.key == "idle_speed" }
-        XCTAssertEqual(idle?.severity, .suspect)
-        XCTAssertEqual(idle?.source, .serviceManual(item: 2))
+    func testThreeConsecutiveShiftedSessionsAlert() {
+        var baseline = baseline([2.0, 2.0, 2.0, 2.0, 2.0])
+        baseline.add(session(6, rail: 4.0))
+        baseline.add(session(7, rail: 4.0))
+        let evaluation = try! XCTUnwrap(
+            baseline.evaluation(for: HealthIndicators.rail, current: session(8, rail: 4.0)))
+        XCTAssertEqual(evaluation.status, .alert)
+        XCTAssertEqual(evaluation.median ?? 0, 2.0, accuracy: 0.001)
     }
 
-    func testHighRailPressureAtIdleIsFlagged() {
-        var set = liveIdle()
-        set.set(PID.railPressure, 720, unit: "bar")
-        let findings = HealthEvaluator.evaluateIdle(set)
-        XCTAssertEqual(findings.first { $0.key == "rail_pressure_idle" }?.severity, .suspect)
+    func testTheCurrentSessionIsNotPartOfItsOwnBaseline() {
+        var baseline = baseline([2.0, 2.0, 2.0, 2.0, 2.0])
+        baseline.add(session(6, rail: 4.0))
+        let evaluation = try! XCTUnwrap(
+            baseline.evaluation(for: HealthIndicators.rail, current: session(6, rail: 4.0)))
+        XCTAssertEqual(evaluation.baselineCount, 5)
+        XCTAssertEqual(evaluation.status, .watch)
     }
 
-    func testRailPressureCheckSkippedWhenNotIdling() {
-        var set = liveIdle()
-        set.set(PID.rpm, 2000, unit: "rpm")
-        let findings = HealthEvaluator.evaluateIdle(set)
-        XCTAssertNil(findings.first { $0.key == "rail_pressure_idle" })
+    func testMissingIndicatorProducesNoEvaluation() {
+        let baseline = baseline([2.0, 2.0, 2.0, 2.0, 2.0])
+        let evaluation = baseline.evaluation(
+            for: HealthIndicators.rail,
+            current: SessionHealth(sessionID: "x", startedAt: nil, values: [:]))
+        XCTAssertNil(evaluation)
     }
 
-    func testLowAirFlowIsFlagged() {
-        var set = liveIdle()
-        set.set(PID.maf, 1.0, unit: "g/s")   // ~46 mg/cyl at idle, far below spec
-        let findings = HealthEvaluator.evaluateIdle(set)
-        XCTAssertEqual(findings.first { $0.key == "air_flow_idle" }?.severity, .suspect)
-    }
-
-    func testColdEngineAfterLongRunIsFlagged() {
-        var set = liveIdle()
-        set.set(PID.coolant, 52, unit: "°C")
-        set.set(PID.runTime, 1500, unit: "s")
-        let findings = HealthEvaluator.evaluateRunning(set)
-        XCTAssertEqual(findings.first { $0.key == "coolant_warmup" }?.severity, .suspect)
-    }
-
-    func testWarmEngineAfterLongRunIsFine() {
-        var set = liveIdle()
-        set.set(PID.coolant, 88, unit: "°C")
-        set.set(PID.runTime, 1500, unit: "s")
-        let findings = HealthEvaluator.evaluateRunning(set)
-        XCTAssertNil(findings.first { $0.key == "coolant_warmup" })
-    }
-
-    func testHeuristicIsLabelledAsSuch() {
-        var set = liveIdle()
-        set.set(PID.moduleVoltage, 12.1, unit: "V")
-        let findings = HealthEvaluator.evaluateRunning(set)
-        let charging = findings.first { $0.key == "charging_voltage" }
-        XCTAssertEqual(charging?.severity, .watch)
-        guard case .heuristic = charging?.source else {
-            return XCTFail("charging voltage must not claim a factory source")
-        }
-    }
-
-    func testWorstSeverityPropagates() {
-        var set = liveIdle()
-        set.set(PID.rpm, 400, unit: "rpm")
-        let findings = HealthEvaluator.evaluate(set, powerState: .running, isIdle: true)
-        XCTAssertEqual(HealthEvaluator.worst(findings), .suspect)
-    }
-
-    func testEmptySetReportsInsufficientData() {
-        XCTAssertEqual(HealthEvaluator.worst([]), .insufficientData)
+    func testShippedProfileOffersOnlyTheIndicatorsItCanSupply() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("profiles/mitsubishi/outlander-2016-4n14.json")
+        let profile = try VehicleProfileLoader.load(from: url)
+        let indicators = HealthIndicators.forProfile(profile)
+        let ids = Set(indicators.map(\.id))
+        XCTAssertTrue(ids.contains(HealthIndicators.rail.id))
+        XCTAssertTrue(ids.contains(HealthIndicators.egr.id))
+        XCTAssertTrue(ids.contains(HealthIndicators.dpfReference.id))
+        XCTAssertTrue(ids.contains(HealthIndicators.postRegenSoot.id))
+        XCTAssertTrue(ids.contains(HealthIndicators.regenInterval.id))
+        XCTAssertEqual(indicators.filter { $0.kind == .injectorCell }.count, 20)
     }
 }

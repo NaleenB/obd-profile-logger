@@ -208,6 +208,17 @@ public struct VehicleProfile: Codable, Equatable {
         public let sootThreshold: Role?
         /// The ECU's own countdown while a regeneration is active.
         public let regenerationRemainingTime: Role?
+        /// Live values compared for engine health: the measured rail pressure and
+        /// its target, the EGR valve position and its target, and the DPF
+        /// differential pressure used at the reference point.
+        public let railPressure: Role?
+        public let railPressureTarget: Role?
+        public let egrPosition: Role?
+        public let egrTarget: Role?
+        public let dpfPressure: Role?
+        /// The injector small-quantity learning cells. Each is tracked against
+        /// its own baseline; a drift points at one injector and pressure.
+        public let injectorLearningItems: [Int]?
     }
 
     public let schemaVersion: Int
@@ -460,6 +471,15 @@ extension VehicleProfile {
             try check(roles.regenerationDistanceThreshold, "regeneration distance threshold")
             try check(roles.sootThreshold, "soot threshold")
             try check(roles.regenerationRemainingTime, "regeneration remaining time")
+            try check(roles.railPressure, "rail pressure")
+            try check(roles.railPressureTarget, "rail pressure target")
+            try check(roles.egrPosition, "EGR position")
+            try check(roles.egrTarget, "EGR target")
+            try check(roles.dpfPressure, "DPF pressure")
+            for item in roles.injectorLearningItems ?? [] {
+                try require(parametersByLID.values.contains { $0[item] != nil },
+                           "injector learning item \(item) is not defined")
+            }
             for raw in roles.priorityLIDs ?? [] {
                 guard let lid = UInt8(raw, radix: 16) else {
                     throw VehicleProfileError.malformed("priority LID '\(raw)' is not a hex byte")
