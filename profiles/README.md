@@ -151,8 +151,12 @@ the error describes one instant rather than two samples minutes apart.
 `boostTarget` is the ECU's own boost demand; its block is in `priorityLIDs` so the
 live leak detector can compare demand with manifold pressure every cycle, and the
 same deficit is a session indicator. Each item in `injectorLearningItems` gets its
-own baseline, because a drift points at one injector and pressure. A profile
-without these roles simply has no health rows.
+own baseline, because a drift points at one injector and pressure.
+`dpfCloggingJudgement` is the ECU's own restriction flag: any non-zero value
+posts a notification once. A profile without these roles simply has no health
+rows and no live boost/DPF-clogging detector; the standard sensors still feed the
+cooling, charging and new-code detectors. See [`docs/health.md`](../docs/health.md)
+for the thresholds.
 
 ### `calibrationIDs` and `vinPrefixes`
 

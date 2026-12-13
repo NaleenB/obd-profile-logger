@@ -363,6 +363,22 @@ and body controllers do not answer generic OBD on this vehicle. When a module
 does not reply the scan is marked `complete=false` and the module is named in
 `incompleteModules`; the result is never presented as a full-vehicle scan.
 
+## Health is derived, not stored
+
+A session directory has no health field. `SessionHealthExtractor` reads
+`samples.ndjson`, `events.ndjson`, `manifest.json` and the session's
+`profile.json`, and reduces the session to indicators (rail, EGR and boost
+tracking, DPF restriction, warm-up, crank, injector cells). That vector is
+cached separately in Application Support (`Health/cache.json`, versioned) and is
+not part of the session or of an export. Re-running the extractor reproduces it
+from the NDJSON, so a threshold change does not require re-driving the car.
+
+The only health records inside a session are the live ones: `health_alert` and
+`boost_leak_suspected` events, with the measured values and the detector's
+`kind`. Their thresholds and conditions are documented in
+[`health.md`](health.md). The cache is disposable; the events and samples are the
+record.
+
 ## Deleting
 
 Sessions can be deleted individually or all at once from the Sessions view, with

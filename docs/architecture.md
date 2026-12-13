@@ -101,6 +101,38 @@ Highlighted parameters, priority blocks, trip snapshots, odometer and DPF roles
 are declared in the profile's optional `roles` block, keeping the choice
 reviewable and owned by the vehicle data rather than compiled into the app.
 
+## Health and fault detection
+
+Two consumers read the same recorded data, at different timescales.
+
+**Batch, after a session.** `SessionHealthExtractor` (in `Core/Health.swift`)
+streams a finished session and reduces it to a small vector of indicators: rail
+and EGR tracking errors from same-frame pairs, boost target against MAP under
+load, DPF Δp at a 2000 rpm / 60 g/s reference point, post-regeneration soot, the
+distance between regenerations, cold-start warm-up, crank minimum and every
+injector learning cell. `HealthBaseline` compares the latest value with the
+median and MAD of the previous sessions; `watch` at 2.5 robust deviations past
+the indicator's floor, `alert` only after three consecutive sessions in the same
+direction. A value whose operating condition never held is absent. The vectors
+are cached in Application Support, not added to the session schema: the NDJSON
+remains the record, and the health view is reproducible from it.
+
+**Live, during the drive.** `BoostLeakDetector` and `FaultDetectors` (also in
+`Core`) run on the polling loop. The boost target block is in `priorityLIDs` so
+demand and MAP are compared every cycle; rail and EGR use the swept blocks,
+where actual and target come from one response frame. Overheating and charging
+use standard PIDs. Every detector requires a sustained condition and a normal
+sample resets the persistence. A finding writes a `boost_leak_suspected` or
+`health_alert` event and posts a local notification; the event carries the
+measured values, not just a verdict.
+
+Both layers are **heuristic**. They describe a change from this car's own
+history or a gap against the ECU's own target; they never present a trend as a
+factory limit. The vehicle profile supplies the roles (boost target, rail pair,
+EGR pair, DPF pressure, clogging judgement, injector cells), so a different car
+supplies its own definitions. The shipped thresholds and the limits of each
+detector are in [`health.md`](health.md).
+
 ## Graceful degradation
 
 The app must reach a usable state with **any** vehicle that answers an ELM327

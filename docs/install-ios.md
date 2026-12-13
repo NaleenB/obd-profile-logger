@@ -62,11 +62,18 @@ Your data does not disappear.
 
 ## Recording with the screen locked
 
-The iOS target declares `bluetooth-central` background mode, so a recording
-should continue while the phone is locked. This is **unverified** — the iOS build
-has only been run in the simulator so far. Watch the session list after the first
-locked-screen drive: if the session ends early, background mode is not holding and
-that is a bug to report.
+The iOS target declares `bluetooth-central` background mode. Recordings on the
+physical iPhone have continued with the screen locked, including the December
+2026 round trip (3.5 h out, 3.5 h back), so background mode is verified on this
+phone. If a session ends early, check `app_lifecycle` and `data_gap` in
+`events.ndjson` before assuming background mode failed: a disconnected adapter
+and a suspended app look different there.
+
+The first Connect also asks for notification permission. Allow it: the same
+permission carries the DPF advisories (regeneration start/finish/interrupted and
+the due-soon warning) and the health alerts (charge-air leak, rail, EGR,
+overheating, charging, DPF clogging, new fault code). The Health screen itself
+needs no permission.
 
 ## If it fails to build
 

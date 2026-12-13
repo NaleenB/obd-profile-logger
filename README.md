@@ -128,6 +128,15 @@ service at all: `./run.sh --sweep-only --service 21`.
 - **DTC scanning** with per-module attribution, distinguishing "no codes" from
   "did not answer"
 - **Battery test** across every start: cranking minimum, recovery time, charging voltage
+- **DPF advisories**: a local notification when a regeneration starts, finishes or is
+  interrupted, and at 90 % of the profile's distance/soot trigger
+- **Engine health baseline**: every finished session is reduced to rail, EGR and boost
+  tracking, DPF restriction, warm-up, crank and injector-learning indicators, compared
+  with this car's own median/MAD from the previous sessions
+- **Live fault detectors**: charge-air leak, rail pressure, EGR, overheating, charging,
+  DPF clogging and new fault codes, each with a sustained condition and a notification
+- **Coverage pass** over the manufacturer identifiers the profile does not decode, so
+  the log records what the car answers and not just what the app asked for
 - **Idle disconnect** after ten minutes without data, so a parked session closes itself
 - **ZIP export** through the system share sheet
 
@@ -159,6 +168,7 @@ Research/   how the manufacturer data was obtained
 - [`docs/architecture.md`](docs/architecture.md) — how the pieces fit
 - [`docs/protocol-notes.md`](docs/protocol-notes.md) — ELM327 and Mitsubishi quirks, written for any language
 - [`docs/session-format.md`](docs/session-format.md) — the on-disk contract
+- [`docs/health.md`](docs/health.md) — the health baseline and the live fault detectors
 - [`docs/first-drive-checklist.md`](docs/first-drive-checklist.md) — hardware verification
 - [`docs/install-ios.md`](docs/install-ios.md) — installing on an iPhone with free provisioning
 - [`profiles/README.md`](profiles/README.md) — adding a vehicle
@@ -172,19 +182,22 @@ simulated.
 
 | | |
 |---|---|
-| Recorded | ~6,000 samples across three sessions |
+| Recorded | 18 sessions, about 300,000 samples, including a 448 km round trip |
 | Fault codes | none stored, pending or permanent on either ECU |
-| DPF | soot 2.6 g/L, 123 regenerations, zero short-interval regens |
-| Injector balance | all 20 learning values within ±0.02 ms of a ±0.5 ms spec |
-| Rail pressure | tracked target within ~1 MPa of a ±10 MPa tolerance |
-| Charging | 14.19–14.27 V |
-| Cranking | 10.38–10.90 V against a 9.5 V health line |
+| DPF | one real regeneration on 11 Dec 2026: item 155 soot 2.60 → 1.50 g/L, 123 → 124, 750 km interval |
+| Injector balance | all 20 learning values within ±0.025 ms, stable across sessions |
+| Rail pressure | target tracked within 2.1 MPa mean, 5 MPa p95 |
+| Boost | target tracked within 4.1 kPa median, 16 kPa max under load |
+| Charging | 14.2–14.6 V, floating to ~12.6 V when full |
+| Cranking | 10.77 V and 11.83 V on observed starts |
 
 **Verified on hardware:** both platforms. The iOS build has recorded real sessions
-on a physical iPhone, including background recording with the screen locked. Some
-behaviours remain unobserved in a real session — the ten-minute idle disconnect,
-the ten-minute reconnect window after a dropped link, and the quiet polling mode
-that takes over once the car stops answering. See the roadmap in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+on a physical iPhone, including background recording with the screen locked and
+the ten-minute idle disconnect closing a parked session. Still unobserved in a
+real session: the ten-minute reconnect window after a dropped link, and the quiet
+polling mode after the car stops answering. The DPF notifications, the health
+screen and the live detectors are new and have not yet fired on a real fault. See
+[`docs/health.md`](docs/health.md) for their thresholds and limits.
 
 ## Scope and disclaimer
 

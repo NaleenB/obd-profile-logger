@@ -11,6 +11,7 @@ live in [`../OUTLANDER.md`](../outlander/OUTLANDER.md). The other references her
 - [`docs/architecture.md`](docs/architecture.md) — layering and provenance rules.
 - [`docs/protocol-notes.md`](docs/protocol-notes.md) — ELM327 and Mitsubishi quirks, language-agnostic.
 - [`docs/session-format.md`](docs/session-format.md) — the on-disk contract.
+- [`docs/health.md`](docs/health.md) — the health baseline and the live fault detectors.
 - [`profiles/README.md`](profiles/README.md) — profile schema and how to add a vehicle.
 
 ## Project
@@ -254,7 +255,11 @@ Each of these has already caused a wrong conclusion.
 - **Both soot figures are ECU models, not tool calculations.** Item 155 is an
   open-loop accumulator that only grows unless a regeneration subtraction fires;
   item 156 is differential-pressure based. They are not two estimates of the same
-  quantity and must not be compared with a simple ratio rule.
+  quantity and must not be compared with a simple ratio rule. The app's regen
+  events and `postRegenSoot` indicator use **155**: over the 11 Dec burn it read
+  2.60 → 1.50 g/L while 156 read 0.40 → 0.10 g/L. Name the item whenever a soot
+  number is compared with another source; the 0.3 g/L figure in the 23 Oct
+  adjudication is not the same model as the 1.5.
 - **Cranking minimums are sampled, so they can only be too high.** Do not claim a
   threshold was cleared from a 2 Hz capture.
 - **Ignition-on voltage is not a resting measurement** (glow plugs plus ECU load).

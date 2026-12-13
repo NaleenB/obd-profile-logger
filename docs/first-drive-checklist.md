@@ -3,9 +3,11 @@
 Purpose: prove the recorder, DTC scanner, manufacturer sweep and battery test
 against real hardware.
 
-**Status: completed 2026-10-23.** Three sessions were recorded across macOS and a
-physical iPhone (about 6,000 samples). The items still unproven are listed under
-"What is still unverified" below.
+**Status: completed 2026-10-23.** The original three sessions (about 6,000
+samples) passed every check below. The archive has since grown to 18 sessions and
+about 300,000 samples, including a 448 km round trip and the first real DPF
+regeneration; the items still unproven are listed under "What is still
+unverified".
 
 ## Do the first drive on the Mac
 
@@ -76,7 +78,12 @@ might be sampled only once. If `crankMinimumVolts` looks implausibly high
 - Connection recovery on hardware — reconnect after a dropped link, the
   ten-minute window, and a drop while the app is suspended — is covered by
   [`reconnect-checklist.md`](reconnect-checklist.md).
-- Regeneration detection has not yet caught a real regeneration.
+- The DPF local notifications and the health alerts have not yet fired on a real
+  fault. Regeneration detection itself is verified (session
+  `20261111-105636-C7CB`), but the notification path was added afterwards.
+- The health screen and the live detectors are calibrated from the 18 archived
+  sessions and unit-tested; they have not yet been exercised by a real fault on
+  the road. See [`health.md`](health.md) for the thresholds and the limits.
 - Trigger thresholds for regeneration (450 °C start, 300 °C end) are conventional
   values, not measured on this car.
 
